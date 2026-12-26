@@ -396,11 +396,21 @@ export class WebCanvasRenderer implements IRendererBridge {
   private drawGreenhouseBackdrop(snapshot: RenderSnapshot): void {
     const ctx = this.ctx;
     const tick = snapshot.tick;
+    const stageState = snapshot.hud.bossStageState;
+    const isBossIntermission = Boolean(
+      snapshot.hud.bossId && (stageState === 'RETREATING' || stageState === 'INTERMISSION'),
+    );
 
     const skyGrad = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
-    skyGrad.addColorStop(0, '#070516');
-    skyGrad.addColorStop(0.24, '#130f2c');
-    skyGrad.addColorStop(0.55, '#191438');
+    if (isBossIntermission) {
+      skyGrad.addColorStop(0, '#141030');
+      skyGrad.addColorStop(0.24, '#22194a');
+      skyGrad.addColorStop(0.55, '#271d54');
+    } else {
+      skyGrad.addColorStop(0, '#070516');
+      skyGrad.addColorStop(0.24, '#130f2c');
+      skyGrad.addColorStop(0.55, '#191438');
+    }
     skyGrad.addColorStop(0.84, '#0f0c24');
     skyGrad.addColorStop(1, '#070512');
     ctx.fillStyle = skyGrad;
@@ -414,17 +424,20 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.fillStyle = moonGlow;
     ctx.fillRect(0, 0, STAGE_WIDTH, 720);
 
-    // 幕间撤退期间：下移至顶部 Boss 面板正下方开阔玻璃穹顶区（清晰可见）
-    const stageState = snapshot.hud.bossStageState;
-    if (
-      snapshot.hud.bossId &&
-      (stageState === 'RETREATING' || stageState === 'INTERMISSION')
-    ) {
+    // 幕间撤退期间：下移至顶部 Boss 面板正下方开阔玻璃穹顶区（y≈310~390 无遮挡）
+    if (isBossIntermission && snapshot.hud.bossId) {
+      const backlight = ctx.createRadialGradient(STAGE_WIDTH / 2, 690, 40, STAGE_WIDTH / 2, 690, 360);
+      backlight.addColorStop(0, 'rgba(255, 46, 85, 0.28)');
+      backlight.addColorStop(0.5, 'rgba(109, 75, 214, 0.20)');
+      backlight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = backlight;
+      ctx.fillRect(0, 320, STAGE_WIDTH, 720);
+
       drawBossDomeSilhouette(
         ctx,
         snapshot.hud.bossId,
         STAGE_WIDTH / 2,
-        335,
+        690,
         snapshot.hud.bossPhaseIndex ?? 1,
         tick,
       );

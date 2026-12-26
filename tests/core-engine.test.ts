@@ -940,11 +940,19 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
       value: 1,
       stacks: 1,
     });
+    // 同时触发多条活动 UI 诈骗（假公告 / 假广告 / 血条互换 / 单方面 2x / 逃跑卡牌）
     engine.debugTriggerScam('FAKE_SYSTEM_ANNOUNCEMENT');
+    engine.debugTriggerScam('FAKE_AD_POPUP');
+    engine.debugTriggerScam('HP_BAR_SWAP');
+    engine.debugTriggerScam('UNILATERAL_SPEED_UP');
+    engine.debugTriggerScam('RUNAWAY_CARD');
+    expect(engine.getRenderSnapshot().hud.activeScams.length).toBeGreaterThanOrEqual(4);
 
     engine.dispatchCommand({ type: 'USE_DESK_TOOL', toolId: 'REDACTION', tick: engine.tick });
     const afterRedact = engine.getRenderSnapshot();
     expect(afterRedact.hud.activeScams).toHaveLength(0);
+    expect(afterRedact.hud.isHpSwapped).toBe(false);
+    expect(afterRedact.hud.draftCards.every((card) => card.dodgeRemaining === 0)).toBe(true);
     expect(elite.statuses.some((s) => s.type === 'BUFF_HASTE')).toBe(false);
     expect(elite.statuses.some((s) => s.type === 'SILENCED')).toBe(true);
     expect(afterRedact.visualCues.some((c) => c.type === 'REDACTION_SLASH')).toBe(true);
@@ -1004,6 +1012,7 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
     const wps = engine.getRenderSnapshot().hud.domeWeakpoints ?? [];
     expect(wps).toHaveLength(2);
     expect(wps.every((w) => !w.cracked)).toBe(true);
+    expect(wps.every((w) => w.pos.y === 6900)).toBe(true);
 
     // 击碎全部 2 枚弱点
     engine.dispatchCommand({
@@ -1019,9 +1028,32 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
     const afterCrack = engine.getRenderSnapshot();
     expect(afterCrack.visualCues.filter((c) => c.type === 'GLASS_SHATTER')).toHaveLength(2);
     expect(boss.intermissionTicksRemaining).toBe(0);
+    expect(afterCrack.hud.counterBannerText).toContain('破窗追击');
 
-    // 推进至 RETURNING → ENGAGED，验证 Boss 进入 40 ticks 破防眩晕
-    for (let i = 0; i < 40 && boss.stageState !== 'ENGAGED'; i += 1) {
+    // 24-tick 高优先级保护锁：普通短横幅不能立刻覆盖【破窗追击！】
+    engine.getRuleContext().emitVisualCue({
+      type: 'COUNTER_BANNER',
+      text: '【镜面处刑！弹杀敌军！】',
+      durationTicks: 30,
+    });
+    expect(engine.getRenderSnapshot().hud.counterBannerText).toContain('破窗追击');
+
+    // 推进 25 ticks 保护锁解除后，普通短横幅可正常更新
+    for (let i = 0; i < 25; i += 1) {
+      for (const e of engine.getRuleContext().getAliveEntities('ENEMY')) {
+        if (e.tier !== 'BOSS') e.attack = 0;
+      }
+      engine.stepTick();
+    }
+    engine.getRuleContext().emitVisualCue({
+      type: 'COUNTER_BANNER',
+      text: '【镜面处刑！弹杀敌军！】',
+      durationTicks: 30,
+    });
+    expect(engine.getRenderSnapshot().hud.counterBannerText).toContain('镜面处刑');
+
+    // 若尚未回到 ENGAGED，继续推进直至 Boss 落地眩晕
+    for (let i = 0; i < 20 && boss.stageState !== 'ENGAGED'; i += 1) {
       for (const e of engine.getRuleContext().getAliveEntities('ENEMY')) {
         if (e.tier !== 'BOSS') e.attack = 0;
       }
@@ -1031,6 +1063,6 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
     const bossEntity = engine.getRuleContext().getEntity(boss.entityId)!;
     const stunStatus = bossEntity.statuses.find((s) => s.type === 'STUNNED');
     expect(stunStatus).toBeDefined();
-    expect((stunStatus?.expiresTick ?? 0) - engine.tick).toBeGreaterThanOrEqual(38);
+    expect((stunStatus?.expiresTick ?? 0) - engine.tick).toBeGreaterThanOrEqual(13);
   });
 });

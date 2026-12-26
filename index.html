@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>琉璃箱庭：废案回收站</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230b0a18'/%3E%3Cpolygon points='32,6 56,32 32,58 8,32' fill='%23181438' stroke='%2362e6d8' stroke-width='4'/%3E%3Cpolygon points='32,14 46,32 32,50 18,32' fill='%23ff2e55' stroke='%23ffd166' stroke-width='2.5'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23ffffff'/%3E%3C/svg%3E"
+    />
     <style>
       * {
         box-sizing: border-box;
@@ -161,20 +166,21 @@
         display: none;
       }
 
-      /* 窄竖屏（如 450x800）将调试台按钮精准置于敌方血条面板外部（0px 重叠），展开抽屉位于模式栏下方 */
+      /* 窄竖屏（如 450x800）将调试台按钮精准置于模式栏最右侧净空槽（0px 重叠），展开抽屉位于假公告带下方 */
       @media (max-width: 600px) {
         #debug-toggle {
-          top: 98px;
-          right: 12px;
-          height: 22px;
+          position: absolute;
+          top: 86px;
+          right: 8px;
+          height: 20px;
           line-height: 16px;
-          padding: 1px 6px;
+          padding: 0 6px;
           font-size: 9px;
-          border-width: 2px;
+          border-width: 1.5px;
         }
 
         #debug-drawer {
-          top: 126px;
+          top: 142px;
           right: 12px;
         }
       }
@@ -231,8 +237,8 @@
     <div id="app-shell">
       <canvas id="battle-canvas" width="900" height="1600"></canvas>
       <div id="hud-root"></div>
+      <button id="debug-toggle" type="button" aria-expanded="false">⚙ 调试台</button>
     </div>
-    <button id="debug-toggle" type="button" aria-expanded="false">⚙ 调试台</button>
     <aside id="debug-drawer" hidden></aside>
     <script type="module" src="/src/main.ts"></script>
   </body>

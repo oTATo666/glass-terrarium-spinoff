@@ -489,6 +489,7 @@ export class BattleEngine {
   private readonly triggeredEmergencyIndices = new Set<number>();
   private counterBannerText: string | null = null;
   private counterBannerUntilTick = 0;
+  private counterBannerPriorityUntilTick = 0;
   private bossChapterBannerUntilTick = 0;
   private screenShakeUntilTick = 0;
   private playerOverheatStacks = 0;
@@ -736,6 +737,7 @@ export class BattleEngine {
     this.resetTacticalRoundState();
     this.counterBannerText = null;
     this.counterBannerUntilTick = 0;
+    this.counterBannerPriorityUntilTick = 0;
     this.bossChapterBannerUntilTick = 0;
     this.screenShakeUntilTick = 0;
     this.resetTacticalRoundState();
@@ -1056,6 +1058,7 @@ export class BattleEngine {
         this.settlement = null;
         this.counterBannerText = null;
         this.counterBannerUntilTick = 0;
+        this.counterBannerPriorityUntilTick = 0;
         this.bossChapterBannerUntilTick = 0;
         this.screenShakeUntilTick = 0;
         this.resetTacticalRoundState();
@@ -2428,6 +2431,7 @@ export class BattleEngine {
     this.redactionUsesRemaining = 1;
     this.overdraftUsesRemaining = 1;
     this.hpSwapNotarizedThisRound = false;
+    this.counterBannerPriorityUntilTick = 0;
     this.domeWeakpoints = [];
     this.domeWeakpointsSpawnedForPhase = null;
     this.pendingBossDomeStunTicks = 0;
@@ -2520,10 +2524,18 @@ export class BattleEngine {
     if (toolId === 'REDACTION') {
       if (this.redactionUsesRemaining <= 0) return;
       this.redactionUsesRemaining -= 1;
-      const scams = this.scamController.getActiveScams();
-      if (scams.length > 0) {
-        this.scamController.removeByType(scams[0].type);
+      const activeTypes = new Set(
+        this.scamController
+          .getActiveScams()
+          .filter((scam) => scam.type !== 'UI_HIDDEN_AVATAR')
+          .map((scam) => scam.type),
+      );
+      for (const scamType of activeTypes) {
+        this.scamController.removeByType(scamType);
       }
+      this.draftCards = this.draftCards.map((card) =>
+        card.dodgeRemaining > 0 ? { ...card, dodgeRemaining: 0 } : card,
+      );
       for (const enemy of this.entities) {
         if (enemy.lifecycle !== 'ALIVE' || enemy.layer !== 'BATTLEFIELD') continue;
         if (enemy.faction === 'PLAYER') continue;
@@ -2612,8 +2624,8 @@ export class BattleEngine {
       if (this.domeWeakpointsSpawnedForPhase !== state.currentPhaseIndex) {
         this.domeWeakpointsSpawnedForPhase = state.currentPhaseIndex;
         this.domeWeakpoints = [
-          { weakpointId: 'dome-wp-left', pos: { x: 2500, y: 3150 }, hp: 1, maxHp: 1, cracked: false },
-          { weakpointId: 'dome-wp-right', pos: { x: 6500, y: 3150 }, hp: 1, maxHp: 1, cracked: false },
+          { weakpointId: 'dome-wp-left', pos: { x: 2100, y: 6900 }, hp: 1, maxHp: 1, cracked: false },
+          { weakpointId: 'dome-wp-right', pos: { x: 6900, y: 6900 }, hp: 1, maxHp: 1, cracked: false },
         ];
       }
     } else if (this.domeWeakpoints.length > 0) {
@@ -3074,9 +3086,16 @@ export class BattleEngine {
             engine.currentTick + Math.min(Math.max(1, cue.durationTicks), BOSS_CHAPTER_BANNER_MAX_TICKS);
         }
         if (cue.type === 'COUNTER_BANNER' && cue.text) {
-          engine.counterBannerText = cue.text;
-          engine.counterBannerUntilTick =
-            engine.currentTick + Math.max(cue.durationTicks, COUNTER_BANNER_MIN_TICKS);
+          const isHighPriorityBanner = cue.text.includes('破窗追击');
+          const priorityLocked = engine.currentTick < engine.counterBannerPriorityUntilTick;
+          if (isHighPriorityBanner || !priorityLocked) {
+            engine.counterBannerText = cue.text;
+            engine.counterBannerUntilTick =
+              engine.currentTick + Math.max(cue.durationTicks, COUNTER_BANNER_MIN_TICKS);
+            if (isHighPriorityBanner) {
+              engine.counterBannerPriorityUntilTick = engine.currentTick + 24;
+            }
+          }
           engine.screenShakeUntilTick = Math.max(
             engine.screenShakeUntilTick,
             engine.currentTick + SCREEN_SHAKE_TICKS,

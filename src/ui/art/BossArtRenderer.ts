@@ -386,43 +386,158 @@ export function drawBossDomeSilhouette(
   phaseIndex: 1 | 2 | 3,
   tick: number,
 ): void {
-  const pulse = 0.55 + Math.sin(tick * 0.09) * 0.12;
+  const pulse = 0.78 + Math.sin(tick * 0.09) * 0.1;
   ctx.save();
   ctx.translate(cx, cy);
+
+  // 背景逆光光晕衬托剪影轮廓
+  const auraColor =
+    bossId === 'BOSS_LANDLADY'
+      ? phaseIndex >= 2
+        ? 'rgba(255, 46, 85, 0.36)'
+        : 'rgba(255, 209, 102, 0.30)'
+      : phaseIndex >= 2
+        ? 'rgba(255, 209, 102, 0.32)'
+        : 'rgba(98, 230, 216, 0.30)';
+  drawGlow(ctx, 0, -10, 250, auraColor);
+
   ctx.globalAlpha = pulse;
-  ctx.fillStyle = '#090516';
 
   if (bossId === 'BOSS_LANDLADY') {
+    const rimColor =
+      phaseIndex >= 2 ? 'rgba(255, 46, 85, 0.82)' : 'rgba(255, 209, 102, 0.78)';
+    ctx.fillStyle = '#0a0518';
+    ctx.strokeStyle = rimColor;
+    ctx.lineWidth = 4.5;
+
+    // 华丽立领/披风剪影
     ctx.beginPath();
-    ctx.arc(0, -40, 74, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-110, 180);
-    ctx.lineTo(-70, 0);
-    ctx.lineTo(70, 0);
-    ctx.lineTo(110, 180);
+    ctx.moveTo(-148, 148);
+    ctx.lineTo(-108, -12);
+    ctx.lineTo(-68, 22);
+    ctx.lineTo(0, -10);
+    ctx.lineTo(68, 22);
+    ctx.lineTo(108, -12);
+    ctx.lineTo(148, 148);
     ctx.closePath();
     ctx.fill();
-    // 发光双瞳
-    drawGlow(ctx, -28, -36, 26, 'rgba(255, 46, 85, 0.85)');
-    drawGlow(ctx, 28, -36, 26, 'rgba(255, 46, 85, 0.85)');
-    ctx.fillStyle = phaseIndex >= 2 ? '#ff2e55' : '#ffd166';
+    ctx.stroke();
+
+    // 头部剪影（顶端 cy - 120，位于 bossPanel 下方开阔区）
     ctx.beginPath();
-    ctx.ellipse(-28, -36, 12, 6, 0.18, 0, Math.PI * 2);
-    ctx.ellipse(28, -36, 12, 6, -0.18, 0, Math.PI * 2);
+    ctx.arc(0, -32, 88, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+
+    // 2.67× 放大发光双瞳（原 12×6 -> 32×16）
+    ctx.globalAlpha = 1;
+    const eyeGlowOuter = phaseIndex >= 2 ? 'rgba(255, 46, 85, 0.88)' : 'rgba(255, 209, 102, 0.82)';
+    const eyeCore = phaseIndex >= 2 ? '#ff2e55' : '#ffd166';
+    for (const side of [-1, 1]) {
+      const ex = side * 44;
+      const ey = -30;
+      const tilt = side * -0.18;
+      drawGlow(ctx, ex, ey, 82, eyeGlowOuter);
+      drawGlow(ctx, ex, ey, 48, 'rgba(255, 240, 200, 0.85)');
+
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(tilt);
+      ctx.fillStyle = eyeCore;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 32, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 锐利竖瞳裂隙
+      ctx.fillStyle = '#090412';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 6, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 高亮十字星芒
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-14, 0);
+      ctx.lineTo(14, 0);
+      ctx.moveTo(0, -10);
+      ctx.lineTo(0, 10);
+      ctx.stroke();
+      ctx.restore();
+    }
   } else {
+    const rimColor =
+      phaseIndex >= 2 ? 'rgba(255, 209, 102, 0.80)' : 'rgba(98, 230, 216, 0.78)';
+    ctx.fillStyle = '#0a0518';
+    ctx.strokeStyle = rimColor;
+    ctx.lineWidth = 4.5;
+
+    // 两侧辐射触须剪影
+    for (const side of [-1, 1]) {
+      for (const offsetY of [-42, 4, 48]) {
+        const sway = Math.sin(tick * 0.1 + offsetY * 0.08 + side) * 10;
+        ctx.beginPath();
+        ctx.moveTo(side * 120, offsetY);
+        ctx.quadraticCurveTo(
+          side * 195,
+          offsetY - 26 + sway,
+          side * 235,
+          offsetY + 28 + sway,
+        );
+        ctx.stroke();
+      }
+    }
+
+    // 巨型生物机械茧壳（顶端 cy - 108，严格低于 bossPanel）
     ctx.beginPath();
-    ctx.ellipse(0, 0, 145, 118, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 6, 165, 114, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawGlow(ctx, 0, -10, 56, 'rgba(255, 46, 85, 0.72)');
-    ctx.fillStyle = phaseIndex >= 2 ? '#ffd166' : '#62e6d8';
+    ctx.stroke();
+
+    // 巨型发光双瞳 + 额心副瞳
+    ctx.globalAlpha = 1;
+    const eyeGlowOuter = phaseIndex >= 2 ? 'rgba(255, 209, 102, 0.85)' : 'rgba(255, 46, 85, 0.88)';
+    const eyeCore = phaseIndex >= 2 ? '#ffd166' : '#62e6d8';
+
+    // 左右主复眼
+    for (const side of [-1, 1]) {
+      const ex = side * 56;
+      const ey = -8;
+      drawGlow(ctx, ex, ey, 88, eyeGlowOuter);
+      drawGlow(ctx, ex, ey, 50, 'rgba(255, 255, 255, 0.72)');
+
+      ctx.fillStyle = eyeCore;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 42, 22, side * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ff2e55';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = '#090412';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 9, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(ex - 16, ey);
+      ctx.lineTo(ex + 16, ey);
+      ctx.moveTo(ex, ey - 12);
+      ctx.lineTo(ex, ey + 12);
+      ctx.stroke();
+    }
+
+    // 额心副瞳
+    drawGlow(ctx, 0, -40, 62, 'rgba(255, 46, 85, 0.76)');
+    ctx.fillStyle = '#ffd166';
     ctx.beginPath();
-    ctx.ellipse(0, -10, 34, 18, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -40, 26, 13, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#090516';
+    ctx.fillStyle = '#090412';
     ctx.beginPath();
-    ctx.ellipse(0, -10, 8, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -40, 6, 11, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
