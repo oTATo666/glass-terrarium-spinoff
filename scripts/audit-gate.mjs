@@ -11,6 +11,7 @@ const PROTECTED_PREFIXES = [
   'src/core/',
   'src/network/',
   'src/main.ts',
+  'src/ui/WebCanvasRenderer.ts',
   'docs/ARCHITECTURE.md',
   'package.json',
   'tsconfig.json',

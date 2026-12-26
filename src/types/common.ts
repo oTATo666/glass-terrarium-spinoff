@@ -32,6 +32,22 @@ export const MIN_DECK_SIZE = 4;
 export const MAX_DECK_SIZE = 6;
 /** Boss 即死红线触发前强制视觉预警时长（1.5s = 30 ticks） */
 export const REDLINE_WARNING_TICKS = 30;
+/** 基地标准血量（Phase 1.5 下调为 1000） */
+export const BASE_MAX_HP = 1000;
+/** 基地触发应急击退脉冲的血量阈值（万分比，50% = 500 HP） */
+export const BASE_EMERGENCY_PULSE_HP_BPS = 5000;
+/** 基地应急击退脉冲的击退逻辑距离 */
+export const BASE_EMERGENCY_PULSE_KNOCKBACK = 2600;
+/** 基地应急击退脉冲的反击伤害 */
+export const BASE_EMERGENCY_PULSE_DAMAGE = 120;
+/** 战斗中实时部署能量上限 */
+export const DEPLOY_ENERGY_MAX = 100;
+/** 开战初始部署能量 */
+export const DEPLOY_ENERGY_INITIAL = 40;
+/** 每逻辑帧回复的部署能量（20Hz 下每秒 +20） */
+export const DEPLOY_ENERGY_REGEN_PER_TICK = 1;
+/** 战斗中刷新卡池的能量消耗 */
+export const REFRESH_DRAFT_ENERGY_COST = 15;
 
 export type EntityId = number;
 export type UnitId = string;

@@ -54,6 +54,10 @@ export interface BossConfig {
   readonly attackIntervalTicks: number;
   readonly moveSpeed: number;
   readonly collisionRadius: number;
+  /** 可选：Boss 单次攻击 1000 血基地的攻城伤害（整数） */
+  readonly baseDamage?: number;
+  /** 可选：对应像素点阵资源 ID（缺省同 id） */
+  readonly spriteId?: string;
   readonly startsUncoordinated: boolean;
   /** 反情报自爆概率（万分比） */
   readonly cosmicPenaltyRateBps: number;

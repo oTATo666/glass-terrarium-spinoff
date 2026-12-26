@@ -102,7 +102,8 @@ export type VisualCueType =
   | 'ANCHOR_CHAIN'
   | 'POSSESSION_SWAP'
   | 'COSMIC_PENALTY'
-  | 'BOSS_CHAPTER_BANNER';
+  | 'BOSS_CHAPTER_BANNER'
+  | 'BASE_PULSE';
 
 /** 供渲染层消费的轻量表现提示事件 */
 export interface VisualCueEvent {
@@ -129,6 +130,10 @@ export interface CardOption {
   readonly powerScore: number;
   readonly isBlackedOut: boolean;
   readonly dodgeRemaining: number;
+  /** 可选：实时派兵模式下的卡牌能量费用（整数） */
+  readonly cost?: number;
+  /** 可选：内嵌像素头像点阵 ID */
+  readonly spriteId?: string | null;
 }
 
 /** 三选一抽取算法的纯输入上下文（无原生随机） */
@@ -142,6 +147,8 @@ export interface DraftContextInput {
   readonly ownedSystemIds: readonly SystemId[];
   readonly bannedUnitIds: readonly UnitId[];
   readonly prosperityValue: number;
+  /** 可选：实时部署能量快照 */
+  readonly deployEnergy?: number;
   readonly rng: SeededRNG;
 }
 

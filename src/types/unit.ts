@@ -42,6 +42,12 @@ export interface UnitConfig {
   readonly powerScore: number;
   /** 是否允许同屏超限时 10 合 1 视觉合体 */
   readonly mergeable: boolean;
+  /** 可选：实时派兵模式下的能量费用（整数） */
+  readonly deployCost?: number;
+  /** 可选：单次攻击敌方 1000 血基地的攻城伤害（整数） */
+  readonly baseDamage?: number;
+  /** 可选：对应像素点阵资源 ID（缺省同 id） */
+  readonly spriteId?: string;
   readonly stats: UnitStats;
   readonly tags: readonly CombatTag[];
   readonly mechanismSummary: string;

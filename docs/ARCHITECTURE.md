@@ -142,3 +142,36 @@
 | **联动钥匙（1）** | `E02` 调频过载雷达 | **Antigravity** (`src/core/`) | 照射赋予坐标、破除高维 Boss 无坐标态 |
 | **高难 Boss（2）** | `BOSS_LANDLADY` 记仇老板娘·废案裁缝、`BOSS_HIVE` 废案母巢·同步化身 | **Antigravity** (`src/core/`) | Phase 1 表层 + 跨时间线代表 Boss |
 | **残缺系统（8）** | `S01` ~ `S08` 完整静态配置表 | **DeepSeek** (`src/data/`) | 供抽系统 UI 与后续 Phase 2 接入 |
+
+---
+
+## 七、 Phase 1.5 专项升级规范（像素模型 + UI 视觉重做 + 1000血与实时派兵）
+
+> **立项动因**：根据 Phase 1 试玩反馈，暂缓扩充 Phase 2 的 30 兵种，优先完成核心视觉辨识度与对局节奏重塑，解决“纯文字圆盘占位”、“10000 血木桩基地”与“战斗期间锁死卡槽”三大体验短板。
+
+### 7.1 1000 HP 基地 + 半血应急击退脉冲
+* **常量冻结**：`BASE_MAX_HP = 1000`、`BASE_EMERGENCY_PULSE_HP_BPS = 5000`（500 HP）、`BASE_EMERGENCY_PULSE_KNOCKBACK = 2600`、`BASE_EMERGENCY_PULSE_DAMAGE = 120`。
+* **独立攻城伤害**：`UnitConfig.baseDamage` / `BossConfig.baseDamage` 独立于单位间普攻伤害，确保 1000 血基地既紧张刺激又不会被单个重炮瞬间秒杀。
+* **半血反制机制**：任一方基地首次降至 `<= 500 HP` 时，核心触发单次 `BASE_PULSE`（击退门前敌方单位 + 120 范围伤害 + `emergencyPulseFlashTicks` 闪红提示），并在 HUD 中通过 `emergencyPulseReady` 展示护卫状态。
+
+### 7.2 战斗中双方实时持续派兵（确定性锁步兼容）
+* **部署能量**：`DEPLOY_ENERGY_MAX = 100`、`DEPLOY_ENERGY_INITIAL = 40`、`DEPLOY_ENERGY_REGEN_PER_TICK = 1`（20Hz 下每秒回复 20 点）、`REFRESH_DRAFT_ENERGY_COST = 15`。
+* **常驻卡槽与单槽替换**：当 `HudViewModel.realTimeDeployEnabled === true` 时，`COMBAT` 阶段底部三选一卡槽保持常驻可点击；玩家点击发送 `PlayerCommand.DEPLOY_CARD`，核心校验能量并扣费出兵，然后基于 `ctx.rng` 确定性补发该槽位新卡。
+* **敌方 AI 同步出兵**：敌方拥有对称的部署能量条与确定性抽牌出兵逻辑，双方边打边刷兵持续对推，全流程严格由 `tick + SeededRNG` 驱动，无缝兼容 Phase 3 WebSocket 联机指令同步。
+
+### 7.3 代码驱动像素图形模型规范（`src/types/sprite.ts`）
+* **零外部图片依赖**：采用 `PixelSpriteSpec` 纯 TS 字符矩阵点阵，透明像素统一用 `.`，兼容浏览器 Canvas 离屏像素缓存（`imageSmoothingEnabled = false`）与未来 Cocos Creator 3.x `Texture2D` 动态生成，同时大幅控制抖音小游戏 4MB 主包体积。
+* **尺寸与帧数红线**：
+  * **12 个 Phase 1 兵种**：`16 × 16`，至少 `2` 帧动画（支持可选 `hitPalette` / `skillPalette`）。
+  * **2 个 Phase 1 Boss**：`24 × 24`，至少 `2` 帧动画。
+  * **双方基地（`BASE_PLAYER` / `BASE_ENEMY`）**：`24 × 24`，至少 `2` 帧动画。
+  * **5 个场地道具（`PROP_PUDDLE` / `PROP_SOUL_ANCHOR` / `PROP_TERU_DOLL` / `PROP_REDLINE_WARN` / `PROP_ANTI_GIMMICK`）**：`12 × 12`，至少 `2` 帧动画。
+
+### 7.4 暗调玻璃温室 × 复古像素故障风 UI 规范
+* **主色调系统**：
+  * 温室深蓝紫底色：`#0b0a18`（外框）→ `#15132b`（中景玻璃）→ `#1d1838`（底板）
+  * 玻璃冷青高光与网格：`#62e6d8`（我方/可用/边框主 accent）
+  * 绯红警报与故障高亮：`#ff2e55`（敌方/红线预警/故障重影）
+  * 能量与锚点金：`#ffd166`（部署能量/灵魂锚点/费用角标）
+* **像素造型语言**：统一 `2px` 锐利直角像素边框 + 硬偏移像素阴影（`2px 2px 0 #07060f`），禁用软糯大圆角与模糊玻璃；等宽像素感字体排版，紧凑数字 `font-variant-numeric: tabular-nums`。
+* **默认纯净竖屏界面**：核心集成阶段将原本占位的右侧调试控制台改为**默认折叠的角落抽屉按钮**（如右上角 `[DBG]` 像素小图标），默认打开浏览器即呈现完整精致的 9:16 竖屏游戏画面。

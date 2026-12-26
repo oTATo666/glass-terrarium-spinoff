@@ -85,6 +85,7 @@ export type UIScamEvent =
 /** UI / 网络层进入核心引擎的唯一合法指令联合 */
 export type PlayerCommand =
   | { readonly type: 'SELECT_CARD'; readonly cardId: string; readonly tick: number }
+  | { readonly type: 'DEPLOY_CARD'; readonly cardId: string; readonly tick: number }
   | { readonly type: 'REFRESH_DRAFT'; readonly tick: number }
   | { readonly type: 'TOGGLE_SPEED'; readonly requested2x: boolean; readonly tick: number }
   | { readonly type: 'SELECT_SYSTEM'; readonly systemId: SystemId; readonly tick: number }
@@ -102,6 +103,10 @@ export interface HudSideView {
   readonly unitCount: number;
   readonly hearts: number;
   readonly prosperity: ProsperityState;
+  readonly deployEnergy?: number;
+  readonly deployEnergyMax?: number;
+  readonly emergencyPulseReady?: boolean;
+  readonly emergencyPulseFlashTicks?: number;
 }
 
 /** 渲染层只读 HUD 视图模型（血条互换仅在此层生效） */
@@ -123,6 +128,8 @@ export interface HudViewModel {
   readonly bossChapterBanner: string | null;
   readonly redlineWarningText: string | null;
   readonly redlineWarningRemainingTicks: number;
+  readonly realTimeDeployEnabled?: boolean;
+  readonly refreshEnergyCost?: number;
 }
 
 /** 回合/整局结算展示数据 */
@@ -155,6 +162,10 @@ export interface EntityRenderItem {
   readonly isUncoordinated: boolean;
   readonly isSoulAnchored: boolean;
   readonly uiAnchorSlot: UiAnchorSlot | null;
+  readonly isMoving?: boolean;
+  readonly hitFlashTicks?: number;
+  readonly skillFlashTicks?: number;
+  readonly facingDir?: -1 | 1;
 }
 
 /** 完整单帧渲染快照 */
