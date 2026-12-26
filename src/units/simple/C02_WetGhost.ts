@@ -7,12 +7,14 @@ import type {
   ZoneState,
 } from '@/types';
 
-const DEFAULT_PUDDLE_INTERVAL_TICKS = 16;
-const DEFAULT_PUDDLE_LIFETIME_TICKS = 140;
-const DEFAULT_PUDDLE_RADIUS = 1500;
+const DEFAULT_PUDDLE_INTERVAL_TICKS = 28;
+const DEFAULT_PUDDLE_LIFETIME_TICKS = 120;
+const DEFAULT_PUDDLE_RADIUS = 1200;
 const DEFAULT_PUDDLE_SLOW_BPS = 3000;
 const DEFAULT_PUDDLE_HASTE_BPS = 3000;
 const DEFAULT_PUDDLE_STATUS_TICKS = 40;
+/** 反制横幅冷却时间（防刷屏） */
+const MIRROR_BREAK_BANNER_COOLDOWN_TICKS = 60;
 /** 状态剩余不足该 tick 数时刷新，避免每 tick 重复 applyStatus */
 const STATUS_REFRESH_THRESHOLD_TICKS = 2;
 
@@ -107,13 +109,34 @@ export const C02_WET_GHOST_BEHAVIOR: UnitBehavior = {
     }
 
     // 任意己方积水区内敌人：减速 + 污染（污染使镜面行者反伤失效）
+    let newlyPollutedMirrors = 0;
     for (const enemy of ctx.getAliveEntities()) {
       if (enemy.entityId === self.entityId) continue;
       if (enemy.faction === self.faction) continue;
       if (enemy.lifecycle !== 'ALIVE') continue;
       if (!ownPuddles.some((zone) => isInsideZone(enemy.pos, zone))) continue;
+      const wasPolluted = ctx.hasStatus(enemy, 'POLLUTED');
+      const isMirror =
+        enemy.unitId === 'A02' || Boolean(ctx.getUnitConfig(enemy.unitId)?.tags.includes('REFLECT'));
+      if (!wasPolluted && isMirror) {
+        newlyPollutedMirrors += 1;
+      }
       ensureStatus(self, enemy, ctx, 'SLOWED', slowBps, statusTicks);
       ensureStatus(self, enemy, ctx, 'POLLUTED', 1, statusTicks);
+    }
+
+    if (newlyPollutedMirrors >= 1) {
+      const lastBannerTick = self.customCounters.lastMirrorBreakBannerTick ?? -999;
+      if (ctx.tick >= lastBannerTick + MIRROR_BREAK_BANNER_COOLDOWN_TICKS) {
+        self.customCounters.lastMirrorBreakBannerTick = ctx.tick;
+        ctx.emitVisualCue({
+          type: 'COUNTER_BANNER',
+          pos: { x: self.pos.x, y: self.pos.y },
+          entityId: self.entityId,
+          text: `【积水污镜！破除 ${newlyPollutedMirrors} 名镜面反伤！】`,
+          durationTicks: 38,
+        });
+      }
     }
   },
 };

@@ -87,7 +87,13 @@ export class UIScamController {
       if (existing.type === 'INK_BLACKOUT_CARD' && event.type === 'INK_BLACKOUT_CARD') {
         return existing.cardId === event.cardId;
       }
-      if (existing.type === 'HP_BAR_SWAP' || existing.type === 'FAKE_EMPTY_BOSS_HP') {
+      if (
+        existing.type === 'HP_BAR_SWAP' ||
+        existing.type === 'FAKE_EMPTY_BOSS_HP' ||
+        existing.type === 'FAKE_AD_POPUP' ||
+        existing.type === 'FAKE_SYSTEM_ANNOUNCEMENT' ||
+        existing.type === 'UNILATERAL_SPEED_UP'
+      ) {
         return true;
       }
       return existing.scamId === event.scamId;

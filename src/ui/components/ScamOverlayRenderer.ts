@@ -151,7 +151,7 @@ export class ScamOverlayRenderer {
   private createAdEntry(scam: FakeAdPopupEvent): AdEntry {
     const root = createEl(
       'div',
-      `position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:80%;box-sizing:border-box;padding:12px 12px 10px;border-radius:0;background:repeating-linear-gradient(0deg,rgba(21,19,43,0.97) 0 8px,rgba(11,10,24,0.97) 8px 10px);border:2px solid ${C.gold};color:${C.text};text-align:center;pointer-events:auto;box-shadow:4px 4px 0 ${C.bgDeep};z-index:40;`,
+      `position:absolute;left:50%;top:56%;transform:translate(-50%,-50%);width:78%;box-sizing:border-box;padding:10px 12px 9px;border-radius:0;background:repeating-linear-gradient(0deg,rgba(21,19,43,0.97) 0 8px,rgba(11,10,24,0.97) 8px 10px);border:2px solid ${C.gold};color:${C.text};text-align:center;pointer-events:auto;box-shadow:4px 4px 0 ${C.bgDeep};z-index:40;`,
     );
     root.className = 'scam-ad-popup';
     const titleEl = createEl(
@@ -218,7 +218,7 @@ export class ScamOverlayRenderer {
   private createAnnounceEntry(scam: FakeAnnouncementEvent): AnnounceEntry {
     const root = createEl(
       'div',
-      `position:absolute;left:50%;top:7%;transform:translateX(-50%);max-width:88%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:0;background:${C.bgMid};border:2px solid ${C.crimson};color:#ffe3cf;font-size:11px;font-weight:700;pointer-events:auto;box-shadow:2px 2px 0 ${C.bgDeep};z-index:35;`,
+      `position:absolute;left:50%;top:142px;transform:translateX(-50%);width:92%;max-width:92%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:0;background:${C.bgMid};border:2px solid ${C.crimson};color:#ffe3cf;font-size:10px;font-weight:700;pointer-events:auto;box-shadow:2px 2px 0 ${C.bgDeep};z-index:35;`,
     );
     root.className = 'scam-fake-announce';
     const badgeEl = createEl(

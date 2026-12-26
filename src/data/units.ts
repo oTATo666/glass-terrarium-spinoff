@@ -21,7 +21,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     baseSpawnCount: 2,
     powerScore: 320,
     mergeable: true,
-    deployCost: 25,
+    deployCost: 30,
     baseDamage: 65,
     spriteId: 'A01',
     stats: {
@@ -34,10 +34,10 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['ANTI_MOVING', 'RANGED'],
     mechanismSummary:
-      '只锁定正在移动的敌人并打出 300% 暴击伤害（params.movingCritBps = 30000）与小范围溅射（splashRadius = 700, splashRatioBps = 6500）；对原地站桩单位完全无视，没有移动目标时不出手。',
+      '只锁定正在移动的敌人并打出 240% 暴击伤害（params.movingCritBps = 24000）与小范围溅射（splashRadius = 700, splashRatioBps = 6500）；击杀或溅射 3+ 目标时触发反制横幅；对原地站桩单位完全无视。',
     counterSummary: '远程站桩炮台白嫖；用站桩前排与远程输出规避其锁定。',
     params: {
-      movingCritBps: 30000,
+      movingCritBps: 24000,
       splashRadius: 700,
       splashRatioBps: 6500,
     },
@@ -134,12 +134,12 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['PUDDLE_ZONE', 'MELEE'],
     mechanismSummary:
-      '落地立即铺水，此后每 16 ticks 在脚下留下大范围 PUDDLE 积水区（半径 1500）；身处己方积水区获得 BUFF_HASTE，并对任意己方积水区内敌人施加 SLOWED 与 POLLUTED（1 只即可污染整排 A02 镜面行者）。',
+      '落地立即铺水，此后每 28 ticks 在脚下留下 PUDDLE 积水区（半径 1200）；身处己方积水区获得 BUFF_HASTE，并对任意己方积水区内敌人施加 SLOWED 与 POLLUTED（首次破除敌方镜面反伤时触发反制横幅）。',
     counterSummary: '开局快速击杀不让铺水；干燥区极脆，远离积水区作战。',
     params: {
-      puddleIntervalTicks: 16,
-      puddleLifetimeTicks: 140,
-      puddleRadius: 1500,
+      puddleIntervalTicks: 28,
+      puddleLifetimeTicks: 120,
+      puddleRadius: 1200,
       puddleSlowBps: 3000,
       puddleHasteBps: 3000,
       puddleStatusTicks: 40,

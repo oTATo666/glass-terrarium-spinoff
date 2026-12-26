@@ -564,3 +564,123 @@ describe('阴间围城（SIEGE_NIGHTMARE）、开局预览与时间猫抹除复�
     expect(a.zones).toEqual(b.zones);
   });
 });
+
+describe('QA 精修回归测试（P0/P1/平衡与反制协作）', () => {
+  it('P0-2：第 2 波败给记仇老板娘后进入第 3 波，activeBoss 清空且废案母巢正常刷新', () => {
+    const engine = new BattleEngine({ seed: 4001 });
+    // 第 1 波快速通关进入第 2 波
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    engine.applyBaseDamage('ENEMY', 1000);
+    engine.stepTick();
+    expect(engine.getPhase()).toBe('ROUND_RESULT');
+    engine.dispatchCommand({ type: 'START_NEXT_ROUND', tick: engine.tick });
+    expect(engine.getRenderSnapshot().hud.round).toBe(2);
+
+    // 第 2 波放置高血量无攻击肉盾桩，确保撑到 180 ticks 刷出记仇老板娘后再主动战败
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    const [wall] = engine.getRuleContext().spawnUnit({
+      unitId: 'D01',
+      faction: 'PLAYER',
+      pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y - 1200 },
+    });
+    wall.maxHp = 99999;
+    wall.hp = 99999;
+    wall.attack = 0;
+    for (let i = 0; i < 185; i += 1) {
+      if (engine.getPhase() !== 'COMBAT') break;
+      engine.stepTick();
+    }
+    expect(engine.getActiveBossState()?.bossId).toBe('BOSS_LANDLADY');
+    engine.applyBaseDamage('PLAYER', 1000);
+    engine.stepTick();
+    expect(engine.getPhase()).toBe('ROUND_RESULT');
+    expect(engine.getActiveBossState()).toBeNull();
+
+    // 进入第 3 波：残留清空，开战立即刷新废案母巢
+    engine.dispatchCommand({ type: 'START_NEXT_ROUND', tick: engine.tick });
+    expect(engine.getRenderSnapshot().hud.round).toBe(3);
+    expect(engine.getActiveBossState()).toBeNull();
+    expect(engine.getRenderSnapshot().entities).toHaveLength(0);
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    expect(engine.getActiveBossState()?.bossId).toBe('BOSS_HIVE');
+  });
+
+  it('P1-3 & FAKE_AD 去重：切换场景清空全部诈骗，同类假广告严格只保留 1 个', () => {
+    const engine = new BattleEngine({ seed: 4002 });
+    engine.debugTriggerScam('FAKE_AD_POPUP');
+    engine.debugTriggerScam('FAKE_AD_POPUP');
+    const adCount = engine
+      .getRenderSnapshot()
+      .hud.activeScams.filter((scam) => scam.type === 'FAKE_AD_POPUP').length;
+    expect(adCount).toBe(1);
+
+    engine.debugTriggerScam('FAKE_SYSTEM_ANNOUNCEMENT');
+    engine.debugTriggerScam('HP_BAR_SWAP');
+    engine.debugTriggerScam('UNILATERAL_SPEED_UP');
+    expect(engine.getRenderSnapshot().hud.activeScams.length).toBeGreaterThanOrEqual(4);
+    expect(engine.getRenderSnapshot().hud.isHpSwapped).toBe(true);
+
+    engine.startScenario('PVP_STANDARD');
+    const afterSwitch = engine.getRenderSnapshot();
+    expect(afterSwitch.hud.activeScams).toHaveLength(0);
+    expect(afterSwitch.hud.isHpSwapped).toBe(false);
+  });
+
+  it('A05 与 C04 友军不拆台：己方 A05 领域不封己方 C04，敌方 A05 领域正常封禁', () => {
+    const engine = new BattleEngine({ seed: 4003, scenario: 'PVP_STANDARD' });
+    const ctx = engine.getRuleContext();
+
+    // 场景 1：己方 A05 + 己方 C04，敌方 D01 在己方 A05 领域内击杀 C04 → 仍成功夺舍反水
+    ctx.spawnUnit({ unitId: 'A05', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
+    const [slimeAlly] = ctx.spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4600, y: 8000 } });
+    const [truckEnemy] = ctx.spawnUnit({ unitId: 'D01', faction: 'ENEMY', pos: { x: 4700, y: 8000 } });
+    ctx.dispatchDamage(truckEnemy.entityId, slimeAlly.entityId, 9999, ['DIRECT'], 0);
+    expect(truckEnemy.faction).toBe('PLAYER');
+    expect(truckEnemy.possessedCount).toBe(1);
+
+    // 场景 2：敌方 A05 覆盖己方 C04，敌方 A02 击杀己方 C04 → 被敌方 A05 封禁不夺舍
+    engine.startScenario('PVP_STANDARD');
+    const ctx2 = engine.getRuleContext();
+    ctx2.spawnUnit({ unitId: 'A05', faction: 'ENEMY', pos: { x: 4500, y: 8000 } });
+    const [slimeBlocked] = ctx2.spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4600, y: 8000 } });
+    const [attackerEnemy] = ctx2.spawnUnit({ unitId: 'B01', faction: 'ENEMY', pos: { x: 4700, y: 8000 } });
+    ctx2.dispatchDamage(attackerEnemy.entityId, slimeBlocked.entityId, 9999, ['DIRECT'], 0);
+    expect(attackerEnemy.faction).toBe('ENEMY');
+    expect(attackerEnemy.possessedCount).toBe(0);
+  });
+
+  it('P0-1 整数分频回能(+13/s)、动态应急增援、D02 裂隙标注与 Boss 章节横幅 1.5s 收起', () => {
+    const engine = new BattleEngine({ seed: 4004 });
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    const initSnap = engine.getRenderSnapshot();
+    expect(initSnap.hud.player.deployEnergy).toBe(60);
+    expect(
+      initSnap.visualCues.some(
+        (cue) => cue.type === 'ENEMY_RIFT' && cue.text === '⚠ 敌军空降堵门',
+      ),
+    ).toBe(true);
+
+    // 推进 20 ticks（1 秒）验证整数分频回能严格 +13
+    for (let i = 0; i < 20; i += 1) engine.stepTick();
+    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(73);
+
+    // 触发高压应急增援（我方场上单位 >= 7 且 elapsed >= 60）
+    const ctx = engine.getRuleContext();
+    for (let i = 0; i < 8; i += 1) {
+      ctx.spawnUnit({ unitId: 'B01', faction: 'PLAYER', pos: { x: 4500, y: 9200 } });
+    }
+    for (let i = 0; i < 45; i += 1) engine.stepTick();
+    const afterReinf = engine.getRenderSnapshot();
+    expect(
+      afterReinf.visualCues.some(
+        (cue) => cue.type === 'TEXT_POP' && Boolean(cue.text?.includes('紧急增援')),
+      ),
+    ).toBe(true);
+
+    // Boss 章节横幅 1.5s（30 ticks）自动收起
+    engine.startScenario('BOSS_LANDLADY');
+    expect(engine.getRenderSnapshot().hud.bossChapterBanner).not.toBeNull();
+    for (let i = 0; i < 31; i += 1) engine.stepTick();
+    expect(engine.getRenderSnapshot().hud.bossChapterBanner).toBeNull();
+  });
+});

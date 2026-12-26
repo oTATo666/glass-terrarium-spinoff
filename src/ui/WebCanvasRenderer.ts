@@ -331,45 +331,120 @@ export class WebCanvasRenderer implements IRendererBridge {
       this.drawEntity(entity, snapshot.tick);
     }
 
-    // 5) 绘制冲击波、空投/裂隙特效与轻量飘字提示
+    // 5) 绘制冲击波、空投/裂隙特效，以及防重叠合并后的轻量飘字队列
+    const textCues: VisualCueEvent[] = [];
     for (const cue of snapshot.visualCues) {
-      this.drawVisualCue(cue, snapshot.tick);
+      if (cue.type === 'COUNTER_BANNER') continue;
+      if (
+        cue.type === 'BASE_PULSE' ||
+        cue.type === 'PLAYER_DROP' ||
+        cue.type === 'ENEMY_RIFT'
+      ) {
+        this.drawVisualCue(cue, snapshot.tick);
+        if (cue.type === 'BASE_PULSE' && cue.text) {
+          textCues.push(cue);
+        }
+      } else if (cue.text) {
+        textCues.push(cue);
+      }
     }
-
-    // 6) 中央概念反制大字播报横幅
-    if (snapshot.hud.counterBannerText) {
-      this.drawCounterBanner(snapshot.hud.counterBannerText, snapshot.tick);
-    }
+    this.drawMergedFloatingTexts(textCues, snapshot.tick);
 
     ctx.restore();
   }
 
-  private drawCounterBanner(text: string, tick: number): void {
+  private drawMergedFloatingTexts(cues: readonly VisualCueEvent[], currentTick: number): void {
+    interface MergedItem {
+      readonly text: string;
+      readonly type: VisualCueEvent['type'];
+      readonly cx: number;
+      readonly cy: number;
+      readonly tick: number;
+      readonly durationTicks: number;
+      readonly priority: number;
+      count: number;
+    }
+
+    const buckets = new Map<string, MergedItem>();
+    for (const cue of cues) {
+      if (!cue.pos || !cue.text) continue;
+      const cx = cue.pos.x / COORD_SCALE;
+      const cy = cue.pos.y / COORD_SCALE;
+      const bucketKey = `${Math.floor(cx / 140)}:${Math.floor(cy / 80)}:${cue.text}`;
+      const priority = cue.type === 'HIT_FLASH' ? 1 : 2;
+      const existing = buckets.get(bucketKey);
+      if (existing) {
+        existing.count += 1;
+        if (cue.tick > existing.tick) {
+          buckets.set(bucketKey, {
+            ...existing,
+            tick: cue.tick,
+            durationTicks: cue.durationTicks,
+            priority: Math.max(existing.priority, priority),
+          });
+        }
+      } else {
+        buckets.set(bucketKey, {
+          text: cue.text,
+          type: cue.type,
+          cx,
+          cy,
+          tick: cue.tick,
+          durationTicks: cue.durationTicks,
+          priority,
+          count: 1,
+        });
+      }
+    }
+
+    const sorted = Array.from(buckets.values())
+      .sort((a, b) => b.priority - a.priority || b.tick - a.tick)
+      .slice(0, 10);
+
+    const placed: { x: number; y: number }[] = [];
     const ctx = this.ctx;
-    const cy = 620;
-    const w = STAGE_WIDTH - 48;
-    const h = 76;
-    const x = 24;
-    const jitter = tick % 4 < 2 ? -2 : 2;
 
-    ctx.save();
-    ctx.fillStyle = 'rgba(7, 6, 15, 0.92)';
-    ctx.fillRect(x, cy - h / 2, w, h);
-    ctx.strokeStyle = C.crimson;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(x + jitter, cy - h / 2 - 2, w, h);
-    ctx.strokeStyle = C.cyan;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x - jitter, cy - h / 2 + 2, w, h);
+    for (const item of sorted) {
+      const age = currentTick - item.tick;
+      const duration = Math.max(1, item.durationTicks);
+      const progress = Math.max(0, Math.min(1, age / duration));
+      const alpha = Math.max(0, Math.min(1, 1 - progress * 0.85));
+      let ty = item.cy - age * 1.1;
 
-    ctx.font = `bold 26px ${PIXEL_FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = C.crimson;
-    ctx.fillText(text, STAGE_WIDTH / 2 + 2, cy + 2);
-    ctx.fillStyle = C.gold;
-    ctx.fillText(text, STAGE_WIDTH / 2, cy);
-    ctx.restore();
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const collides = placed.some(
+          (pos) => Math.abs(pos.x - item.cx) < 130 && Math.abs(pos.y - ty) < 26,
+        );
+        if (!collides) break;
+        ty -= 28;
+      }
+      placed.push({ x: item.cx, y: ty });
+
+      const label = item.count > 1 ? `${item.text} ×${item.count}` : item.text;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font =
+        item.type === 'COSMIC_PENALTY' ||
+        item.type === 'REDLINE_WARNING' ||
+        item.type === 'BASE_PULSE'
+          ? `bold 23px ${PIXEL_FONT_FAMILY}`
+          : `bold 19px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = C.bgDeep;
+      ctx.fillText(label, item.cx + 2, ty + 2);
+      ctx.fillStyle =
+        item.type === 'ANCHOR_CHAIN' || item.type === 'BASE_PULSE'
+          ? C.gold
+          : item.type === 'POSSESSION_SWAP'
+            ? '#8dff5c'
+            : item.type === 'REWIND_RIPPLE'
+              ? C.cyan
+              : item.type === 'REDLINE_WARNING'
+                ? C.crimson
+                : C.text;
+      ctx.fillText(label, item.cx, ty);
+      ctx.restore();
+    }
   }
 
   private drawHangingDolls(tick: number): void {
@@ -601,7 +676,7 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.restore();
     }
 
-    // 敌方绯红裂隙传送特效
+    // 敌方绯红裂隙传送特效（D02 空降堵门附带醒目标注）
     if (cue.type === 'ENEMY_RIFT') {
       const alpha = Math.max(0, 1 - progress);
       const h = 110 * (1 - progress * 0.45);
@@ -620,35 +695,22 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.beginPath();
       ctx.arc(cx, cy, 20 + progress * 64, 0, Math.PI * 2);
       ctx.stroke();
+      if (cue.text) {
+        const tagW = 166;
+        const tagH = 26;
+        const tagY = Math.max(250, cy - h / 2 - 34);
+        ctx.fillStyle = 'rgba(42, 6, 20, 0.94)';
+        ctx.fillRect(cx - tagW / 2, tagY, tagW, tagH);
+        ctx.strokeStyle = C.crimson;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - tagW / 2, tagY, tagW, tagH);
+        ctx.font = `bold 15px ${PIXEL_FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = C.gold;
+        ctx.fillText(cue.text, cx, tagY + tagH / 2 + 1);
+      }
       ctx.restore();
     }
-
-    if (cue.type === 'COUNTER_BANNER' || !cue.text) return;
-    const alpha = Math.max(0, Math.min(1, 1 - progress * 0.85));
-    const ty = cy - age * 1.4;
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.font =
-      cue.type === 'COSMIC_PENALTY' ||
-      cue.type === 'REDLINE_WARNING' ||
-      cue.type === 'BASE_PULSE'
-        ? `bold 24px ${PIXEL_FONT_FAMILY}`
-        : `bold 20px ${PIXEL_FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = C.bgDeep;
-    ctx.fillText(cue.text, cx + 2, ty + 2);
-    ctx.fillStyle =
-      cue.type === 'ANCHOR_CHAIN' || cue.type === 'BASE_PULSE'
-        ? C.gold
-        : cue.type === 'POSSESSION_SWAP'
-          ? '#8dff5c'
-          : cue.type === 'REWIND_RIPPLE'
-            ? C.cyan
-            : cue.type === 'REDLINE_WARNING'
-              ? C.crimson
-              : C.text;
-    ctx.fillText(cue.text, cx, ty);
-    ctx.restore();
   }
 }

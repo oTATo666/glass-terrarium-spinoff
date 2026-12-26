@@ -20,7 +20,7 @@ export interface PortraitHudOptions {
 
 const MODE_BUTTONS: readonly { id: string; label: string }[] = [
   { id: 'SIEGE_NIGHTMARE', label: '🔥阴间围城' },
-  { id: 'PVP_STANDARD', label: '⚔标准对推' },
+  { id: 'PVP_STANDARD', label: '⚔标准' },
   { id: 'BOSS_LANDLADY', label: '✂老板娘' },
   { id: 'BOSS_HIVE', label: '👁母巢' },
 ];
@@ -256,6 +256,7 @@ export class PortraitHud {
   private readonly bossHpTextEl: HTMLDivElement;
   private readonly chapterBannerEl: HTMLDivElement;
   private readonly redlineBarEl: HTMLDivElement;
+  private readonly counterBannerEl: HTMLDivElement;
   private readonly speedBtn: HTMLButtonElement;
   private readonly modeButtons = new Map<string, HTMLButtonElement>();
   private readonly briefingEl: HTMLDivElement;
@@ -299,15 +300,15 @@ export class PortraitHud {
     prosperityRowEl.setAttribute('data-ui-anchor', 'PROSPERITY_BAR');
     this.anchors.set('PROSPERITY_BAR', prosperityRowEl);
 
-    // 顶部主模式切换栏（直接暴露在游戏主界面顶部，不藏在调试抽屉）
+    // 顶部主模式切换栏（左对齐，右侧留给窄屏调试台按钮，严禁重叠）
     const modeBar = createEl(
       'div',
-      `position:absolute;left:50%;top:94px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;pointer-events:auto;z-index:7;white-space:nowrap;`,
+      `position:absolute;left:8px;top:86px;display:flex;align-items:center;gap:3px;pointer-events:auto;z-index:7;white-space:nowrap;`,
     );
     for (const item of MODE_BUTTONS) {
       const btn = createEl(
         'button',
-        `padding:2px 6px;border-radius:0;border:2px solid ${C.cyanDim};background:${C.bgOuter};color:${C.textDim};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`,
+        `padding:2px 5px;border-radius:0;border:2px solid ${C.cyanDim};background:${C.bgOuter};color:${C.textDim};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`,
         item.label,
       );
       btn.type = 'button';
@@ -320,24 +321,24 @@ export class PortraitHud {
     }
     this.element.append(modeBar);
 
-    // 顶部中央：回合/阶段 + 倒计时像素徽章
+    // 顶部左侧：回合/阶段 + 倒计时像素徽章（与右侧加速按钮错开）
     const centerInfo = createEl(
       'div',
-      `position:absolute;left:50%;top:124px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:3px 8px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:10px;white-space:nowrap;z-index:4;`,
+      `position:absolute;left:8px;top:114px;display:flex;align-items:center;gap:5px;padding:3px 7px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:9px;white-space:nowrap;z-index:4;`,
     );
     this.phaseEl = createEl(
       'span',
-      `color:${C.cyan};font-weight:700;letter-spacing:0.5px;`,
+      `color:${C.cyan};font-weight:700;letter-spacing:0.4px;`,
       '',
     );
     this.countdownEl = createEl('span', `color:${C.gold};font-weight:700;`, '');
     centerInfo.append(this.phaseEl, this.countdownEl);
     this.element.append(centerInfo);
 
-    // 绯红故障风格 Boss 血条
+    // 绯红故障风格 Boss 血条（位于独立假系统公告带下方，绝不被公告或章节横幅遮挡）
     this.bossPanelEl = createEl(
       'div',
-      `position:absolute;left:6%;right:6%;top:156px;display:none;box-sizing:border-box;padding:6px 8px;background:${C.bgMid};border:2px solid ${C.crimson};box-shadow:3px 3px 0 ${C.bgDeep};`,
+      `position:absolute;left:6%;right:6%;top:174px;display:none;box-sizing:border-box;padding:5px 8px;background:${C.bgMid};border:2px solid ${C.crimson};box-shadow:3px 3px 0 ${C.bgDeep};z-index:10;`,
     );
     this.bossNameEl = createEl(
       'div',
@@ -361,24 +362,31 @@ export class PortraitHud {
     this.bossPanelEl.append(this.bossNameEl, bossHpTrack, this.bossHpTextEl);
     this.element.append(this.bossPanelEl);
 
-    // 章节名横幅
+    // 章节名横幅（紧贴 Boss 血条正下方，严禁遮挡 Boss 名称与 HP）
     this.chapterBannerEl = createEl(
       'div',
-      `position:absolute;left:50%;top:22%;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:7px 10px;background:${C.bgMid};border:2px solid ${C.gold};box-shadow:3px 3px 0 ${C.bgDeep};color:${C.gold};font-size:13px;font-weight:700;text-align:center;letter-spacing:1px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};`,
+      `position:absolute;left:50%;top:234px;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:4px 8px;background:${C.bgMid};border:2px solid ${C.gold};box-shadow:2px 2px 0 ${C.bgDeep};color:${C.gold};font-size:11px;font-weight:700;text-align:center;letter-spacing:0.6px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};z-index:9;`,
     );
     this.element.append(this.chapterBannerEl);
 
     // 即死红线预警条
     this.redlineBarEl = createEl(
       'div',
-      `position:absolute;left:50%;top:35%;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:6px 10px;background:#3a0a16;border:2px solid ${C.crimson};box-shadow:2px 2px 0 ${C.bgDeep};color:#ffe8ec;font-size:11px;font-weight:700;text-align:center;letter-spacing:0.5px;`,
+      `position:absolute;left:50%;top:268px;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:5px 10px;background:#3a0a16;border:2px solid ${C.crimson};box-shadow:2px 2px 0 ${C.bgDeep};color:#ffe8ec;font-size:10px;font-weight:700;text-align:center;letter-spacing:0.5px;z-index:12;`,
     );
     this.element.append(this.redlineBarEl);
+
+    // 中央概念反制大字横幅（z-index 60，高于假广告弹窗，确保反制高光绝不被遮挡）
+    this.counterBannerEl = createEl(
+      'div',
+      `position:absolute;left:4%;right:4%;top:38.5%;transform:translateY(-50%);box-sizing:border-box;display:none;padding:9px 10px;background:rgba(7,6,15,0.94);border:2px solid ${C.crimson};box-shadow:0 0 0 2px ${C.cyan},4px 4px 0 ${C.bgDeep};color:${C.gold};font-size:13px;font-weight:700;text-align:center;letter-spacing:0.6px;text-shadow:1px 1px 0 ${C.crimson};pointer-events:none;z-index:60;`,
+    );
+    this.element.append(this.counterBannerEl);
 
     // 来袭警报 / 备战波次预览面板（PREP 阶段显示）
     this.briefingEl = createEl(
       'div',
-      `position:absolute;left:6%;right:6%;top:31%;display:none;box-sizing:border-box;padding:10px 10px 9px;background:rgba(15,10,28,0.95);border:2px solid ${C.crimson};box-shadow:4px 4px 0 ${C.bgDeep};pointer-events:auto;z-index:8;text-align:center;`,
+      `position:absolute;left:6%;right:6%;top:23%;display:none;box-sizing:border-box;padding:10px 10px 9px;background:rgba(15,10,28,0.96);border:2px solid ${C.crimson};box-shadow:4px 4px 0 ${C.bgDeep};pointer-events:auto;z-index:15;text-align:center;`,
     );
     this.briefingTitleEl = createEl(
       'div',
@@ -419,10 +427,10 @@ export class PortraitHud {
     );
     this.element.append(this.briefingEl);
 
-    // 2 倍速按钮（锚点：SPEED_BTN，外层用 div 包裹，避免 UI_HIDDEN_AVATAR 按钮嵌套按钮导致事件冒泡）
+    // 2 倍速按钮（锚点：SPEED_BTN，位于右侧与左侧阶段徽章同行错开）
     const speedAnchor = createEl(
       'div',
-      'position:absolute;right:8px;top:124px;pointer-events:auto;z-index:6;',
+      'position:absolute;right:8px;top:114px;pointer-events:auto;z-index:6;',
     );
     speedAnchor.setAttribute('data-ui-anchor', 'SPEED_BTN');
     this.speedBtn = createEl(
@@ -531,19 +539,44 @@ export class PortraitHud {
       this.redlineBarEl.style.display = 'none';
     }
 
+    // 中央概念反制横幅（DOM 最高层展示，绝不被假广告遮挡）
+    const counterText = hud.counterBannerText ?? null;
+    if (counterText !== null && counterText.length > 0) {
+      const jitterX = hud.tick % 4 < 2 ? -1 : 1;
+      this.counterBannerEl.style.display = 'block';
+      this.counterBannerEl.style.transform = `translate(${jitterX}px, -50%)`;
+      setText(this.counterBannerEl, counterText);
+    } else {
+      this.counterBannerEl.style.display = 'none';
+    }
+
     // 血条互换期间不弹任何剧透文字，仅切换 .hud-hp-swapped 供轻量视觉故障效果使用
     this.element.classList.toggle('hud-hp-swapped', hud.isHpSwapped);
 
-    setText(this.speedBtn, hud.speed2xActive ? '2x加速 开' : '2x加速 关');
-    this.speedBtn.setAttribute('aria-pressed', hud.speed2xActive ? 'true' : 'false');
-    if (hud.speed2xActive) {
-      this.speedBtn.style.background = C.cyan;
-      this.speedBtn.style.color = C.bgOuter;
-      this.speedBtn.style.borderColor = C.gold;
+    const enemySpeedScam = hud.activeScams.some(
+      (scam) => scam.type === 'UNILATERAL_SPEED_UP' && scam.targetFaction === 'ENEMY',
+    );
+    if (enemySpeedScam) {
+      const shakeX = hud.tick % 2 === 0 ? -1 : 1;
+      setText(this.speedBtn, '2x [敌方专属!]');
+      this.speedBtn.setAttribute('aria-pressed', 'true');
+      this.speedBtn.style.background = '#4a0b1d';
+      this.speedBtn.style.color = C.gold;
+      this.speedBtn.style.borderColor = C.crimson;
+      this.speedBtn.style.transform = `translate(${shakeX}px, 0)`;
     } else {
-      this.speedBtn.style.background = C.bgMid;
-      this.speedBtn.style.color = C.cyan;
-      this.speedBtn.style.borderColor = C.cyan;
+      setText(this.speedBtn, hud.speed2xActive ? '2x加速 开' : '2x加速 关');
+      this.speedBtn.setAttribute('aria-pressed', hud.speed2xActive ? 'true' : 'false');
+      this.speedBtn.style.transform = 'none';
+      if (hud.speed2xActive) {
+        this.speedBtn.style.background = C.cyan;
+        this.speedBtn.style.color = C.bgOuter;
+        this.speedBtn.style.borderColor = C.gold;
+      } else {
+        this.speedBtn.style.background = C.bgMid;
+        this.speedBtn.style.color = C.cyan;
+        this.speedBtn.style.borderColor = C.cyan;
+      }
     }
   }
 

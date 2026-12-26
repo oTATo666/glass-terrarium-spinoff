@@ -44,8 +44,12 @@ export const BASE_EMERGENCY_PULSE_DAMAGE = 120;
 export const DEPLOY_ENERGY_MAX = 100;
 /** 开战初始部署能量 */
 export const DEPLOY_ENERGY_INITIAL = 60;
-/** 每逻辑帧回复的部署能量（20Hz 下每秒 +20） */
+/** 每逻辑帧回复的部署能量（兼容旧导出） */
 export const DEPLOY_ENERGY_REGEN_PER_TICK = 1;
+/** 确定性整数分频回能分子（每 20 ticks 累计 13 点 = +13/s，无浮点漂移） */
+export const DEPLOY_ENERGY_REGEN_NUMERATOR = 13;
+/** 确定性整数分频回能分母（等于 TICK_RATE） */
+export const DEPLOY_ENERGY_REGEN_DENOMINATOR = TICK_RATE;
 /** 战斗中刷新卡池的能量消耗 */
 export const REFRESH_DRAFT_ENERGY_COST = 15;
 

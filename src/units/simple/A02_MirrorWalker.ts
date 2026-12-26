@@ -2,6 +2,7 @@ import type { RuleContext, UnitBehavior } from '@/types';
 import { BPS_BASE } from '@/types';
 
 const DEFAULT_REFLECT_BPS = 13500;
+const REFLECT_BANNER_COOLDOWN_TICKS = 50;
 
 function readParam(ctx: RuleContext, unitId: string, key: string, fallback: number): number {
   const value = ctx.getUnitConfig(unitId)?.params[key];
@@ -37,5 +38,23 @@ export const A02_MIRROR_WALKER_BEHAVIOR: UnitBehavior = {
       ['REFLECTED', 'TRUE_DAMAGE'],
       1,
     );
+
+    const attacker = ctx.getEntity(event.sourceEntityId);
+    if (
+      attacker &&
+      (attacker.lifecycle === 'DEAD' || attacker.lifecycle === 'ERASED' || attacker.hp <= 0)
+    ) {
+      const lastBannerTick = self.customCounters.lastReflectBannerTick ?? -999;
+      if (ctx.tick >= lastBannerTick + REFLECT_BANNER_COOLDOWN_TICKS) {
+        self.customCounters.lastReflectBannerTick = ctx.tick;
+        ctx.emitVisualCue({
+          type: 'COUNTER_BANNER',
+          pos: { x: self.pos.x, y: self.pos.y },
+          entityId: self.entityId,
+          text: '【镜面处刑！反伤弹杀敌军！】',
+          durationTicks: 34,
+        });
+      }
+    }
   },
 };

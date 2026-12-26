@@ -108,6 +108,22 @@
         display: none;
       }
 
+      /* 窄竖屏（如 450x800）将调试台按钮对齐至顶部模式栏右侧，严禁压盖敌方血条边框 */
+      @media (max-width: 600px) {
+        #debug-toggle {
+          top: 94px;
+          right: 14px;
+          padding: 2px 6px;
+          font-size: 9px;
+          border-width: 2px;
+        }
+
+        #debug-drawer {
+          top: 120px;
+          right: 14px;
+        }
+      }
+
       .dbg-title {
         font-size: 12px;
         font-weight: 700;

@@ -46,7 +46,8 @@ import {
   BPS_BASE,
   DEPLOY_ENERGY_INITIAL,
   DEPLOY_ENERGY_MAX,
-  DEPLOY_ENERGY_REGEN_PER_TICK,
+  DEPLOY_ENERGY_REGEN_DENOMINATOR,
+  DEPLOY_ENERGY_REGEN_NUMERATOR,
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
   MAX_HEARTS,
@@ -105,6 +106,15 @@ interface SiegeScamTrigger {
     | 'UNILATERAL_SPEED_UP';
 }
 
+interface SiegeEmergencyWave {
+  readonly minElapsedTicks: number;
+  readonly minPlayerUnits?: number;
+  readonly maxEnemyBaseHp?: number;
+  readonly maxPlayerPushY?: number;
+  readonly spawns: readonly { readonly unitId: UnitId; readonly count: number }[];
+  readonly announceText: string;
+}
+
 interface SiegeWaveDef {
   readonly title: string;
   readonly subtitle: string;
@@ -112,11 +122,13 @@ interface SiegeWaveDef {
   readonly previewEntries: readonly WavePreviewEntry[];
   readonly guaranteedCounters: readonly UnitId[];
   readonly subWaves: readonly SiegeSubWave[];
+  readonly emergencyReinforcements: readonly SiegeEmergencyWave[];
   readonly scams: readonly SiegeScamTrigger[];
 }
 
 const PREP_DURATION_TICKS = 5 * TICK_RATE; // 5s 来袭警报备战期
 const COUNTER_BANNER_MIN_TICKS = 44; // 2.2s
+const BOSS_CHAPTER_BANNER_MAX_TICKS = 30; // 1.5s 自动收起防挡血条
 const SCREEN_SHAKE_TICKS = 12; // 0.6s
 const C04_TAUNT_RADIUS = 2600;
 const C04_TAUNT_MIN_POWER = 400;
@@ -124,39 +136,64 @@ const C04_TAUNT_MIN_POWER = 400;
 const SIEGE_WAVES: readonly SiegeWaveDef[] = [
   {
     title: '⚠️ 第 1 波 · 阴间围城压境',
-    subtitle: '堵门怪×4 · 复活甲×5 · 鹅群×6 · 泥头车×1',
+    subtitle: '堵门怪×6 · 复活甲×7 · 鹅群×7 · 泥头车×2',
     counterHint: '推荐反制：维度保安(碎鹅) · 时间猫(断复活) · 夺舍史莱姆(反水泥头车)',
     previewEntries: [
-      { unitId: 'D02', spriteId: 'D02', name: '堵门怪', count: 4 },
-      { unitId: 'B01', spriteId: 'B01', name: '复活甲', count: 5 },
-      { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 6 },
-      { unitId: 'D01', spriteId: 'D01', name: '泥头车', count: 1 },
+      { unitId: 'D02', spriteId: 'D02', name: '堵门怪', count: 6 },
+      { unitId: 'B01', spriteId: 'B01', name: '复活甲', count: 7 },
+      { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 7 },
+      { unitId: 'D01', spriteId: 'D01', name: '泥头车', count: 2 },
     ],
     guaranteedCounters: ['A05', 'B04', 'C04'],
     subWaves: [
       {
         delayTicks: 0,
         spawns: [
-          { unitId: 'D02', count: 2 },
-          { unitId: 'B01', count: 3 },
+          { unitId: 'D02', count: 3 },
+          { unitId: 'B01', count: 4 },
         ],
         announceText: '敌军先锋裂隙降临！',
       },
       {
-        delayTicks: 100,
+        delayTicks: 80,
         spawns: [
-          { unitId: 'C03', count: 6 },
-          { unitId: 'B01', count: 2 },
+          { unitId: 'C03', count: 7 },
+          { unitId: 'B01', count: 3 },
         ],
         announceText: '⚠️ 鹅群与复活甲人海压上！',
       },
       {
-        delayTicks: 220,
+        delayTicks: 180,
+        spawns: [
+          { unitId: 'D02', count: 3 },
+          { unitId: 'D01', count: 2 },
+        ],
+        announceText: '⚠️ 双老实泥头车进场冲锋！',
+      },
+    ],
+    emergencyReinforcements: [
+      {
+        minElapsedTicks: 60,
+        minPlayerUnits: 7,
+        maxEnemyBaseHp: 820,
+        maxPlayerPushY: 5400,
         spawns: [
           { unitId: 'D02', count: 2 },
+          { unitId: 'C03', count: 4 },
           { unitId: 'D01', count: 1 },
         ],
-        announceText: '⚠️ 老实泥头车进场冲锋！',
+        announceText: '⚠️ 敌军紧急增援！泥头车+鹅群反扑！',
+      },
+      {
+        minElapsedTicks: 150,
+        minPlayerUnits: 9,
+        maxEnemyBaseHp: 620,
+        spawns: [
+          { unitId: 'B01', count: 4 },
+          { unitId: 'D02', count: 2 },
+          { unitId: 'C03', count: 4 },
+        ],
+        announceText: '⚠️ 第二波高压增援空降！',
       },
     ],
     scams: [
@@ -167,12 +204,12 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
   },
   {
     title: '⚠️ 第 2 波 · 镜面军团 + 记仇老板娘',
-    subtitle: '镜面行者×4 · 泥头车×2 · 鹅群×8 · 老板娘×1',
+    subtitle: '镜面行者×6 · 泥头车×2 · 鹅群×11 · 老板娘×1',
     counterHint: '推荐反制：潮湿水鬼(破镜面) · 夺舍史莱姆(反水泥头车) · 维度保安(碎鹅)',
     previewEntries: [
-      { unitId: 'A02', spriteId: 'A02', name: '镜面行者', count: 4 },
+      { unitId: 'A02', spriteId: 'A02', name: '镜面行者', count: 6 },
       { unitId: 'D01', spriteId: 'D01', name: '泥头车', count: 2 },
-      { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 8 },
+      { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 11 },
       { unitId: 'BOSS_LANDLADY', spriteId: 'BOSS_LANDLADY', name: '记仇老板娘', count: 1, isBoss: true },
     ],
     guaranteedCounters: ['C02', 'C04', 'A05'],
@@ -180,24 +217,48 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
       {
         delayTicks: 0,
         spawns: [
-          { unitId: 'A02', count: 2 },
-          { unitId: 'C03', count: 4 },
+          { unitId: 'A02', count: 3 },
+          { unitId: 'C03', count: 5 },
         ],
         announceText: '镜面反伤排推进中！',
       },
       {
-        delayTicks: 100,
+        delayTicks: 80,
         spawns: [
           { unitId: 'D01', count: 2 },
-          { unitId: 'A02', count: 2 },
+          { unitId: 'A02', count: 3 },
         ],
         announceText: '⚠️ 双泥头车 + 镜面排压境！',
       },
       {
-        delayTicks: 220,
-        spawns: [{ unitId: 'C03', count: 4 }],
+        delayTicks: 180,
+        spawns: [{ unitId: 'C03', count: 6 }],
         bossId: 'BOSS_LANDLADY',
         announceText: '⚠️ 记仇老板娘破框入场！',
+      },
+    ],
+    emergencyReinforcements: [
+      {
+        minElapsedTicks: 70,
+        minPlayerUnits: 8,
+        maxEnemyBaseHp: 820,
+        maxPlayerPushY: 5400,
+        spawns: [
+          { unitId: 'A02', count: 2 },
+          { unitId: 'D01', count: 1 },
+          { unitId: 'C03', count: 4 },
+        ],
+        announceText: '⚠️ 敌军紧急增援！镜面泥头车反扑！',
+      },
+      {
+        minElapsedTicks: 160,
+        minPlayerUnits: 10,
+        maxEnemyBaseHp: 620,
+        spawns: [
+          { unitId: 'D02', count: 3 },
+          { unitId: 'B01', count: 4 },
+        ],
+        announceText: '⚠️ 第二波堵门复活增援！',
       },
     ],
     scams: [
@@ -208,12 +269,13 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
   },
   {
     title: '⚠️ 第 3 波 · 终局母巢废案潮',
-    subtitle: '复活甲×6 · 鹅群×8 · 堵门怪×4 · 废案母巢×1',
+    subtitle: '复活甲×8 · 鹅群×8 · 堵门怪×6 · 泥头车×2 · 废案母巢×1',
     counterHint: '推荐反制：调频雷达(照出母巢) · 时间猫(抹除复活) · 维度保安(碎鹅)',
     previewEntries: [
-      { unitId: 'B01', spriteId: 'B01', name: '复活甲', count: 6 },
+      { unitId: 'B01', spriteId: 'B01', name: '复活甲', count: 8 },
       { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 8 },
-      { unitId: 'D02', spriteId: 'D02', name: '堵门怪', count: 4 },
+      { unitId: 'D02', spriteId: 'D02', name: '堵门怪', count: 6 },
+      { unitId: 'D01', spriteId: 'D01', name: '泥头车', count: 2 },
       { unitId: 'BOSS_HIVE', spriteId: 'BOSS_HIVE', name: '废案母巢', count: 1, isBoss: true },
     ],
     guaranteedCounters: ['E02', 'B04', 'A05'],
@@ -221,24 +283,50 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
       {
         delayTicks: 0,
         spawns: [
-          { unitId: 'D02', count: 2 },
-          { unitId: 'B01', count: 3 },
+          { unitId: 'D02', count: 3 },
+          { unitId: 'B01', count: 4 },
         ],
         bossId: 'BOSS_HIVE',
         announceText: '⚠️ 废案母巢与先锋降临！',
       },
       {
-        delayTicks: 120,
+        delayTicks: 100,
         spawns: [
           { unitId: 'C03', count: 8 },
-          { unitId: 'B01', count: 3 },
+          { unitId: 'B01', count: 4 },
         ],
         announceText: '⚠️ 终局鹅群 + 复活甲海啸！',
       },
       {
-        delayTicks: 240,
-        spawns: [{ unitId: 'D02', count: 2 }],
-        announceText: '⚠️ 最后的堵门突袭！',
+        delayTicks: 200,
+        spawns: [
+          { unitId: 'D02', count: 3 },
+          { unitId: 'D01', count: 2 },
+        ],
+        announceText: '⚠️ 最后的堵门泥头车突袭！',
+      },
+    ],
+    emergencyReinforcements: [
+      {
+        minElapsedTicks: 80,
+        minPlayerUnits: 8,
+        maxEnemyBaseHp: 820,
+        maxPlayerPushY: 5400,
+        spawns: [
+          { unitId: 'C03', count: 6 },
+          { unitId: 'B01', count: 3 },
+        ],
+        announceText: '⚠️ 母巢应急孵化！鹅群与复活甲增援！',
+      },
+      {
+        minElapsedTicks: 170,
+        minPlayerUnits: 10,
+        maxEnemyBaseHp: 620,
+        spawns: [
+          { unitId: 'D02', count: 3 },
+          { unitId: 'D01', count: 1 },
+        ],
+        announceText: '⚠️ 终局第二波堵门突袭增援！',
       },
     ],
     scams: [
@@ -357,6 +445,8 @@ export class BattleEngine {
   private enemyHearts = MAX_HEARTS;
   private playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
   private enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
+  private playerEnergyRegenAcc = 0;
+  private enemyEnergyRegenAcc = 0;
   private playerEmergencyPulseReady = true;
   private enemyEmergencyPulseReady = true;
   private playerPulseFlashTicks = 0;
@@ -383,8 +473,10 @@ export class BattleEngine {
   private speed2xRequested = false;
   private siegeNextWaveIndex = 0;
   private siegeNextScamIndex = 0;
+  private readonly triggeredEmergencyIndices = new Set<number>();
   private counterBannerText: string | null = null;
   private counterBannerUntilTick = 0;
+  private bossChapterBannerUntilTick = 0;
   private screenShakeUntilTick = 0;
 
   private activeBoss: { contract: BossContract; state: BossRuntimeState } | null = null;
@@ -597,12 +689,18 @@ export class BattleEngine {
     this.pendingSanctionForNextRound = 'NONE';
     this.speed2xRequested = false;
     this.settlement = null;
+    this.playerEnergyRegenAcc = 0;
+    this.enemyEnergyRegenAcc = 0;
     this.siegeNextWaveIndex = 0;
     this.siegeNextScamIndex = 0;
+    this.triggeredEmergencyIndices.clear();
     this.counterBannerText = null;
     this.counterBannerUntilTick = 0;
+    this.bossChapterBannerUntilTick = 0;
     this.screenShakeUntilTick = 0;
-    this.clearBattlefield();
+    this.scamController.clearAll();
+    this.scamController.resetRoundCounter();
+    this.clearBattlefield(false);
 
     if (scenario === 'SIEGE_NIGHTMARE') {
       this.mode = 'COOP_RAID';
@@ -712,6 +810,12 @@ export class BattleEngine {
     }
     if (type === 'UNILATERAL_SPEED_UP') {
       this.scamController.triggerUnilateralSpeedUp(this.currentTick, 'ENEMY');
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 4200 },
+        text: '⚡ 2x加速已生效（仅敌方！）',
+        durationTicks: 36,
+      });
       return;
     }
     if (type === 'INK_BLACKOUT_CARD' && this.draftCards.length > 0) {
@@ -845,6 +949,12 @@ export class BattleEngine {
           // 顺境值高时触发单方面 2 倍速阴间诈骗（只给对面加速）
           this.scamController.triggerUnilateralSpeedUp(this.currentTick, 'ENEMY');
           this.speed2xRequested = false;
+          this.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 4200 },
+            text: '⚡ 2x加速已生效（仅敌方！）',
+            durationTicks: 36,
+          });
         } else {
           this.speed2xRequested = cmd.requested2x;
         }
@@ -881,10 +991,20 @@ export class BattleEngine {
         if (this.phase !== 'ROUND_RESULT') return;
         this.round += 1;
         this.settlement = null;
+        this.counterBannerText = null;
+        this.counterBannerUntilTick = 0;
+        this.bossChapterBannerUntilTick = 0;
+        this.screenShakeUntilTick = 0;
+        this.scamController.clearAll();
+        this.scamController.resetRoundCounter();
+        this.clearBattlefield(false);
         if (this.activeScenario === 'SIEGE_NIGHTMARE') {
           this.enterPrepPhase();
         } else {
           this.enterDraftPhase();
+          if (this.activeScenario === 'BOSS_LANDLADY') {
+            this.spawnBoss('BOSS_LANDLADY');
+          }
         }
         break;
       }
@@ -936,15 +1056,13 @@ export class BattleEngine {
       return;
     }
 
-    // 2) 实时部署能量回复 & 脉冲闪光递减
-    this.playerDeployEnergy = Math.min(
-      DEPLOY_ENERGY_MAX,
-      this.playerDeployEnergy + DEPLOY_ENERGY_REGEN_PER_TICK,
-    );
-    this.enemyDeployEnergy = Math.min(
-      DEPLOY_ENERGY_MAX,
-      this.enemyDeployEnergy + DEPLOY_ENERGY_REGEN_PER_TICK,
-    );
+    // 2) 全整数确定性分频回能（+13/s，无浮点漂移） & 脉冲闪光递减
+    const playerRegen = this.stepEnergyRegen(this.playerDeployEnergy, this.playerEnergyRegenAcc);
+    this.playerDeployEnergy = playerRegen.energy;
+    this.playerEnergyRegenAcc = playerRegen.acc;
+    const enemyRegen = this.stepEnergyRegen(this.enemyDeployEnergy, this.enemyEnergyRegenAcc);
+    this.enemyDeployEnergy = enemyRegen.energy;
+    this.enemyEnergyRegenAcc = enemyRegen.acc;
     if (this.playerPulseFlashTicks > 0) this.playerPulseFlashTicks -= 1;
     if (this.enemyPulseFlashTicks > 0) this.enemyPulseFlashTicks -= 1;
 
@@ -1130,7 +1248,10 @@ export class BattleEngine {
       bossName: bossConfig ? `${bossConfig.name} · ${bossConfig.subtitle}` : null,
       bossDisplayedHp: bossState ? bossState.hp : 0,
       bossMaxHp: bossState ? bossState.maxHp : 0,
-      bossChapterBanner: bossState?.chapterBannerText ?? null,
+      bossChapterBanner:
+        this.currentTick < this.bossChapterBannerUntilTick
+          ? bossState?.chapterBannerText ?? null
+          : null,
       redlineWarningText: warningRemain > 0 ? bossState?.pendingRedlineReason ?? null : null,
       redlineWarningRemainingTicks: warningRemain,
       realTimeDeployEnabled: true,
@@ -1174,10 +1295,33 @@ export class BattleEngine {
     this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
     this.playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
     this.enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
+    this.playerEnergyRegenAcc = 0;
+    this.enemyEnergyRegenAcc = 0;
     this.siegeNextWaveIndex = 0;
     this.siegeNextScamIndex = 0;
+    this.triggeredEmergencyIndices.clear();
     this.prepDeadlineTick = this.currentTick + PREP_DURATION_TICKS;
     this.prepareGuaranteedCounterHand();
+  }
+
+  private stepEnergyRegen(
+    currentEnergy: number,
+    accumulator: number,
+  ): { energy: number; acc: number } {
+    if (currentEnergy >= DEPLOY_ENERGY_MAX) {
+      return { energy: DEPLOY_ENERGY_MAX, acc: 0 };
+    }
+    let nextAcc = accumulator + DEPLOY_ENERGY_REGEN_NUMERATOR;
+    let nextEnergy = currentEnergy;
+    while (nextAcc >= DEPLOY_ENERGY_REGEN_DENOMINATOR) {
+      nextAcc -= DEPLOY_ENERGY_REGEN_DENOMINATOR;
+      nextEnergy = Math.min(DEPLOY_ENERGY_MAX, nextEnergy + 1);
+      if (nextEnergy >= DEPLOY_ENERGY_MAX) {
+        nextAcc = 0;
+        break;
+      }
+    }
+    return { energy: nextEnergy, acc: nextAcc };
   }
 
   private prepareGuaranteedCounterHand(): void {
@@ -1229,29 +1373,7 @@ export class BattleEngine {
       }
 
       for (const group of sub.spawns) {
-        const spawnCount = Math.max(1, group.count);
-        for (let i = 0; i < spawnCount; i += 1) {
-          const jitterX = this.rng.nextInt(-2200, 2200);
-          const jitterY = this.rng.nextInt(-200, 380);
-          const spawnPos: Vec2Int = {
-            x: clampInt(ENEMY_SPAWN.x + jitterX, 600, LOGICAL_WIDTH - 600),
-            y: clampInt(ENEMY_SPAWN.y + 380 + jitterY, 2700, 6200),
-          };
-          const created = this.ruleContext.spawnUnit({
-            unitId: group.unitId,
-            faction: 'ENEMY',
-            pos: spawnPos,
-            count: 1,
-          });
-          for (const unit of created) {
-            this.ruleContext.emitVisualCue({
-              type: 'ENEMY_RIFT',
-              pos: { x: unit.pos.x, y: unit.pos.y },
-              entityId: unit.entityId,
-              durationTicks: 20,
-            });
-          }
-        }
+        this.spawnSiegeEnemyGroup(group.unitId, group.count);
       }
 
       if (sub.bossId && !this.activeBoss) {
@@ -1269,6 +1391,43 @@ export class BattleEngine {
       }
     }
 
+    // 动态高压应急增援：当玩家单位堆叠过快 / 压线过深 / 敌基地掉血过快时触发确定性反扑
+    const alivePlayerUnits = this.entities.filter(
+      (e) =>
+        e.layer === 'BATTLEFIELD' &&
+        e.faction === 'PLAYER' &&
+        (e.lifecycle === 'ALIVE' || e.lifecycle === 'REVIVING'),
+    );
+    const playerCount = alivePlayerUnits.reduce((sum, u) => sum + u.stackCount, 0);
+    const playerPushY = alivePlayerUnits.reduce(
+      (minY, u) => (u.pos.y < minY ? u.pos.y : minY),
+      LOGICAL_HEIGHT,
+    );
+
+    for (let i = 0; i < wave.emergencyReinforcements.length; i += 1) {
+      if (this.triggeredEmergencyIndices.has(i)) continue;
+      const reinf = wave.emergencyReinforcements[i];
+      if (elapsed < reinf.minElapsedTicks) continue;
+      const triggeredByUnits =
+        reinf.minPlayerUnits !== undefined && playerCount >= reinf.minPlayerUnits;
+      const triggeredByBase =
+        reinf.maxEnemyBaseHp !== undefined && this.enemyBaseHp <= reinf.maxEnemyBaseHp;
+      const triggeredByPush =
+        reinf.maxPlayerPushY !== undefined && playerPushY <= reinf.maxPlayerPushY;
+      if (!triggeredByUnits && !triggeredByBase && !triggeredByPush) continue;
+
+      this.triggeredEmergencyIndices.add(i);
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: ENEMY_SPAWN.x, y: ENEMY_SPAWN.y + 420 },
+        text: reinf.announceText,
+        durationTicks: 38,
+      });
+      for (const group of reinf.spawns) {
+        this.spawnSiegeEnemyGroup(group.unitId, group.count);
+      }
+    }
+
     while (
       this.siegeNextScamIndex < wave.scams.length &&
       elapsed >= wave.scams[this.siegeNextScamIndex].delayTicks
@@ -1276,6 +1435,34 @@ export class BattleEngine {
       const scamDef = wave.scams[this.siegeNextScamIndex];
       this.siegeNextScamIndex += 1;
       this.debugTriggerScam(scamDef.scam);
+    }
+  }
+
+  private spawnSiegeEnemyGroup(unitId: UnitId, rawCount: number): void {
+    const spawnCount = Math.max(1, rawCount);
+    for (let i = 0; i < spawnCount; i += 1) {
+      const jitterX = this.rng.nextInt(-2200, 2200);
+      const jitterY = this.rng.nextInt(-200, 380);
+      const spawnPos: Vec2Int = {
+        x: clampInt(ENEMY_SPAWN.x + jitterX, 600, LOGICAL_WIDTH - 600),
+        y: clampInt(ENEMY_SPAWN.y + 380 + jitterY, 2700, 6200),
+      };
+      const created = this.ruleContext.spawnUnit({
+        unitId,
+        faction: 'ENEMY',
+        pos: spawnPos,
+        count: 1,
+      });
+      for (const unit of created) {
+        const isGateCamper = unit.unitId === 'D02';
+        this.ruleContext.emitVisualCue({
+          type: 'ENEMY_RIFT',
+          pos: { x: unit.pos.x, y: unit.pos.y },
+          entityId: unit.entityId,
+          text: isGateCamper ? '⚠ 敌军空降堵门' : undefined,
+          durationTicks: isGateCamper ? 34 : 20,
+        });
+      }
     }
   }
 
@@ -1351,6 +1538,8 @@ export class BattleEngine {
     this.enemyBaseHp = BASE_MAX_HP;
     this.playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
     this.enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
+    this.playerEnergyRegenAcc = 0;
+    this.enemyEnergyRegenAcc = 0;
     this.playerEmergencyPulseReady = true;
     this.enemyEmergencyPulseReady = true;
     this.playerPulseFlashTicks = 0;
@@ -1358,6 +1547,7 @@ export class BattleEngine {
     this.playerReviveBlockedThisRound = this.ownedSystemIds.includes('S08');
     this.siegeNextWaveIndex = 0;
     this.siegeNextScamIndex = 0;
+    this.triggeredEmergencyIndices.clear();
     if (this.draftCards.length === 0) {
       if (this.activeScenario === 'SIEGE_NIGHTMARE') {
         this.prepareGuaranteedCounterHand();
@@ -1417,11 +1607,13 @@ export class BattleEngine {
           count: 1,
         });
         for (const unit of created) {
+          const isGateCamper = unit.unitId === 'D02';
           this.ruleContext.emitVisualCue({
             type: 'ENEMY_RIFT',
             pos: { x: unit.pos.x, y: unit.pos.y },
             entityId: unit.entityId,
-            durationTicks: 20,
+            text: isGateCamper ? '⚠ 敌军空降堵门' : undefined,
+            durationTicks: isGateCamper ? 34 : 20,
           });
         }
       });
@@ -1822,8 +2014,8 @@ export class BattleEngine {
       exhibitTitle: exhibit ? exhibit.title : null,
     };
 
-    // 若本回合击败 Boss，清空 activeBoss 引用
-    if (didWin && this.activeBoss) {
+    // 无论胜负，回合结算时强制清空残留 Boss 及相关 UI 诈骗引用，防止跨回合阻碍下一波 Boss 刷新
+    if (this.activeBoss) {
       this.scamController.removeByType('UI_HIDDEN_AVATAR');
       this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
       this.activeBoss = null;
@@ -1963,11 +2155,13 @@ export class BattleEngine {
     });
     for (const unit of created) {
       this.entitySkillFlashUntil.set(unit.entityId, this.currentTick + 8);
+      const isEnemyGateCamper = faction === 'ENEMY' && unit.unitId === 'D02';
       this.ruleContext.emitVisualCue({
         type: faction === 'PLAYER' ? 'PLAYER_DROP' : 'ENEMY_RIFT',
         pos: { x: unit.pos.x, y: unit.pos.y },
         entityId: unit.entityId,
-        durationTicks: 20,
+        text: isEnemyGateCamper ? '⚠ 敌军空降堵门' : undefined,
+        durationTicks: isEnemyGateCamper ? 34 : 20,
       });
     }
     if (faction === 'PLAYER') {
@@ -2379,6 +2573,10 @@ export class BattleEngine {
           tick: engine.currentTick,
         });
         engine.nextCueId += 1;
+        if (cue.type === 'BOSS_CHAPTER_BANNER' && cue.text) {
+          engine.bossChapterBannerUntilTick =
+            engine.currentTick + Math.min(Math.max(1, cue.durationTicks), BOSS_CHAPTER_BANNER_MAX_TICKS);
+        }
         if (cue.type === 'COUNTER_BANNER' && cue.text) {
           engine.counterBannerText = cue.text;
           engine.counterBannerUntilTick =

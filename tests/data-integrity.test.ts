@@ -96,12 +96,15 @@ describe('DS-P1-01 静态配置表完整性', () => {
         expect(value, `${unit.id}.params.${key}`).toBeGreaterThanOrEqual(0);
       }
     }
-    expect(requireUnit('A01').params.movingCritBps).toBe(30000);
+    expect(requireUnit('A01').deployCost).toBe(30);
+    expect(requireUnit('A01').params.movingCritBps).toBe(24000);
     expect(requireUnit('A01').params.splashRadius).toBe(700);
     expect(requireUnit('A01').params.splashRatioBps).toBe(6500);
     expect(requireUnit('A02').params.reflectBps).toBe(13500);
     expect(requireUnit('B01').params.reviveTicks).toBe(60);
-    expect(requireUnit('C02').params.puddleRadius).toBe(1500);
+    expect(requireUnit('C02').params.puddleIntervalTicks).toBe(28);
+    expect(requireUnit('C02').params.puddleLifetimeTicks).toBe(120);
+    expect(requireUnit('C02').params.puddleRadius).toBe(1200);
     expect(requireUnit('D01').params.hpLockTicks).toBe(40);
     expect(requireUnit('D02').params.invincibleTicks).toBe(30);
   });
@@ -225,10 +228,13 @@ describe('DS-P15-02 1000 血量与实时派兵数值配置校准', () => {
     }
 
     // 保留既有核心机制参数键名，并校验反制增强后的参数口径
-    expect(requireUnit('A01').params.movingCritBps).toBe(30000);
+    expect(requireUnit('A01').deployCost).toBe(30);
+    expect(requireUnit('A01').params.movingCritBps).toBe(24000);
     expect(requireUnit('A02').params.reflectBps).toBe(13500);
     expect(requireUnit('B01').params.reviveTicks).toBe(60);
-    expect(requireUnit('C02').params.puddleRadius).toBe(1500);
+    expect(requireUnit('C02').params.puddleIntervalTicks).toBe(28);
+    expect(requireUnit('C02').params.puddleLifetimeTicks).toBe(120);
+    expect(requireUnit('C02').params.puddleRadius).toBe(1200);
     expect(requireUnit('D01').params.hpLockTicks).toBe(40);
     expect(requireUnit('D02').params.invincibleTicks).toBe(30);
   });

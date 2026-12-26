@@ -97,27 +97,43 @@ describe('A01 红绿灯猎手', () => {
     const event = ctx.dispatchedDamageEvents[0];
     expect(event.sourceEntityId).toBe(hunter.entityId);
     expect(event.targetEntityId).toBe(moving.entityId);
-    expect(event.amount).toBe(360);
+    expect(event.amount).toBe(288);
     expect(event.flags.has('DIRECT')).toBe(true);
     expect(event.flags.has('CRITICAL')).toBe(true);
     expect(event.propagationDepth).toBe(0);
 
-    // 附近敌人受到 65% 暴击溅射（AOE + NON_DIRECT + CRITICAL）
+    // 附近敌人受到 65% 暴击溅射（AOE + NON_DIRECT + CRITICAL = 187）
     const nearbyEnemy = ctx.createUnit({
       unitId: 'B01',
       faction: 'ENEMY',
       pos: { x: 2400, y: 1000 },
       isMoving: false,
     });
+    const thirdEnemy = ctx.createUnit({
+      unitId: 'B01',
+      faction: 'ENEMY',
+      pos: { x: 2200, y: 1200 },
+      isMoving: false,
+    });
     A01_TRAFFIC_HUNTER_BEHAVIOR.onBeforeAttack?.(hunter, moving, ctx);
-    expect(ctx.dispatchedDamageEvents).toHaveLength(3);
+    expect(ctx.dispatchedDamageEvents).toHaveLength(4);
     const splash = ctx.dispatchedDamageEvents[2];
     expect(splash.targetEntityId).toBe(nearbyEnemy.entityId);
-    expect(splash.amount).toBe(234);
+    expect(splash.amount).toBe(187);
     expect(splash.flags.has('AOE')).toBe(true);
     expect(splash.flags.has('NON_DIRECT')).toBe(true);
     expect(splash.flags.has('CRITICAL')).toBe(true);
+    expect(thirdEnemy.lifecycle).toBe('ALIVE');
+    expect(
+      ctx.visualCues.some(
+        (cue) => cue.type === 'COUNTER_BANNER' && Boolean(cue.text?.includes('红灯违章处刑')),
+      ),
+    ).toBe(true);
 
+    // 击杀目标时受 50 ticks 冷却保护，不重复刷横幅；冷却结束后再次触发
+    const bannerCountBefore = ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER').length;
+    moving.hp = 0;
+    moving.lifecycle = 'DEAD';
     const stationary = ctx.createUnit({
       unitId: 'B01',
       faction: 'ENEMY',
@@ -130,7 +146,28 @@ describe('A01 红绿灯猎手', () => {
       ctx,
     );
     expect(proceedStationary).toBe(false);
-    expect(ctx.dispatchedDamageEvents).toHaveLength(3);
+    expect(ctx.dispatchedDamageEvents).toHaveLength(4);
+
+    // 冷却期内的移动暴击击杀不刷第二条横幅
+    const moving2 = ctx.createUnit({
+      unitId: 'D02',
+      faction: 'ENEMY',
+      pos: { x: 2050, y: 1000 },
+      hp: 0,
+      isMoving: true,
+    });
+    ctx.setTick(20);
+    A01_TRAFFIC_HUNTER_BEHAVIOR.onBeforeAttack?.(hunter, moving2, ctx);
+    expect(ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER')).toHaveLength(
+      bannerCountBefore,
+    );
+
+    // 冷却结束（>= 50 ticks）后再次触发
+    ctx.setTick(55);
+    A01_TRAFFIC_HUNTER_BEHAVIOR.onBeforeAttack?.(hunter, moving2, ctx);
+    expect(ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER')).toHaveLength(
+      bannerCountBefore + 1,
+    );
   });
 });
 
@@ -171,6 +208,22 @@ describe('A02 镜面行者', () => {
     expect(reflected.flags.has('REFLECTED')).toBe(true);
     expect(reflected.flags.has('TRUE_DAMAGE')).toBe(true);
     expect(reflected.flags.has('DIRECT')).toBe(false);
+
+    // 反伤击杀攻击者时弹出专属横幅，并受 50 ticks 冷却限制
+    attacker.hp = 0;
+    attacker.lifecycle = 'DEAD';
+    A02_MIRROR_WALKER_BEHAVIOR.onDamageIntercept?.(mirror, event, ctx);
+    expect(
+      ctx.visualCues.filter(
+        (cue) => cue.type === 'COUNTER_BANNER' && cue.text === '【镜面处刑！反伤弹杀敌军！】',
+      ),
+    ).toHaveLength(1);
+    ctx.setTick(20);
+    A02_MIRROR_WALKER_BEHAVIOR.onDamageIntercept?.(mirror, event, ctx);
+    expect(ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER')).toHaveLength(1);
+    ctx.setTick(55);
+    A02_MIRROR_WALKER_BEHAVIOR.onDamageIntercept?.(mirror, event, ctx);
+    expect(ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER')).toHaveLength(2);
   });
 
   it('propagationDepth = 1 的派生事件不再反伤，杜绝两只镜面行者无限弹球', () => {
@@ -357,10 +410,10 @@ describe('B01 复活甲杂兵', () => {
 });
 
 describe('C02 潮湿水鬼', () => {
-  it('落地立即铺水，每 16 ticks 生成 1500 半径 PUDDLE，任意己方积水区内敌人均被 SLOWED + POLLUTED', () => {
+  it('落地立即铺水，每 28 ticks 生成 1200 半径 PUDDLE，首次污染镜面触发反制横幅（带冷却）', () => {
     const ctx = createContext(0);
     const ghost = ctx.createUnit({ unitId: 'C02', faction: 'PLAYER', pos: { x: 4000, y: 8000 } });
-    const enemyIn = ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 5200, y: 8000 } });
+    const enemyIn = ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 5000, y: 8000 } });
     const enemyOut = ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 8000, y: 1000 } });
     const ally = ctx.createUnit({ unitId: 'A01', faction: 'PLAYER', pos: { x: 4100, y: 8000 } });
 
@@ -378,8 +431,8 @@ describe('C02 潮湿水鬼', () => {
     expect(puddles[0].ownerEntityId).toBe(ghost.entityId);
     expect(puddles[0].faction).toBe('PLAYER');
     expect(puddles[0].center).toEqual({ x: 4000, y: 8000 });
-    expect(puddles[0].radius).toBe(1500);
-    expect(puddles[0].expiresTick).toBe(140);
+    expect(puddles[0].radius).toBe(1200);
+    expect(puddles[0].expiresTick).toBe(120);
 
     expect(ctx.hasStatus(enemyIn, 'SLOWED')).toBe(true);
     expect(ctx.hasStatus(enemyIn, 'POLLUTED')).toBe(true);
@@ -387,12 +440,29 @@ describe('C02 潮湿水鬼', () => {
     expect(ctx.hasStatus(enemyOut, 'POLLUTED')).toBe(false);
     expect(ctx.hasStatus(ally, 'SLOWED')).toBe(false);
     expect(ctx.hasStatus(ally, 'POLLUTED')).toBe(false);
+    expect(
+      ctx.visualCues.filter(
+        (cue) => cue.type === 'COUNTER_BANNER' && Boolean(cue.text?.includes('积水污镜')),
+      ),
+    ).toHaveLength(1);
 
-    // 到达下一个移动间隔（16 ticks）再次铺水，且水鬼位于新积水区获得 BUFF_HASTE
-    ctx.setTick(16);
+    // 冷却期内再次污染新镜面不刷屏
+    ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 4500, y: 8000 } });
+    ctx.setTick(20);
+    C02_WET_GHOST_BEHAVIOR.onTick?.(ghost, ctx);
+    expect(ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER')).toHaveLength(1);
+
+    // 到达下一个移动间隔（28 ticks）再次铺水，且水鬼位于新积水区获得 BUFF_HASTE
+    ctx.setTick(28);
     C02_WET_GHOST_BEHAVIOR.onTick?.(ghost, ctx);
     expect(ctx.getZones('PUDDLE')).toHaveLength(2);
     expect(ctx.hasStatus(ghost, 'BUFF_HASTE')).toBe(true);
+
+    // 60 ticks 冷却结束后再次首次污染镜面可再弹横幅
+    ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 4600, y: 8000 } });
+    ctx.setTick(65);
+    C02_WET_GHOST_BEHAVIOR.onTick?.(ghost, ctx);
+    expect(ctx.visualCues.filter((cue) => cue.type === 'COUNTER_BANNER')).toHaveLength(2);
   });
 
   it('积水区的 POLLUTED 会令 A02 镜面行者反伤失效（克制链）', () => {

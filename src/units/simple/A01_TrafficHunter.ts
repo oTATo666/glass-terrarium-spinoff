@@ -1,9 +1,10 @@
 import type { RuleContext, UnitBehavior, UnitRuntimeState, Vec2Int } from '@/types';
 import { BPS_BASE } from '@/types';
 
-const DEFAULT_MOVING_CRIT_BPS = 30000;
+const DEFAULT_MOVING_CRIT_BPS = 24000;
 const DEFAULT_SPLASH_RADIUS = 700;
 const DEFAULT_SPLASH_RATIO_BPS = 6500;
+const CRIT_BANNER_COOLDOWN_TICKS = 50;
 
 function readParam(ctx: RuleContext, unitId: string, key: string, fallback: number): number {
   const value = ctx.getUnitConfig(unitId)?.params[key];
@@ -53,6 +54,15 @@ export const A01_TRAFFIC_HUNTER_BEHAVIOR: UnitBehavior = {
     if (amount > 0) {
       ctx.dispatchDamage(self.entityId, target.entityId, amount, ['DIRECT', 'CRITICAL'], 0);
       let hitCount = 1;
+      let kills = 0;
+      const latestTarget = ctx.getEntity(target.entityId) ?? target;
+      if (
+        latestTarget.lifecycle === 'DEAD' ||
+        latestTarget.lifecycle === 'ERASED' ||
+        latestTarget.hp <= 0
+      ) {
+        kills += 1;
+      }
       const splashAmount = Math.floor((amount * splashRatioBps) / BPS_BASE);
       if (splashAmount > 0 && splashRadius > 0) {
         const radiusSq = splashRadius * splashRadius;
@@ -70,10 +80,33 @@ export const A01_TRAFFIC_HUNTER_BEHAVIOR: UnitBehavior = {
               0,
             );
             hitCount += 1;
+            const latestOther = ctx.getEntity(other.entityId) ?? other;
+            if (
+              latestOther.lifecycle === 'DEAD' ||
+              latestOther.lifecycle === 'ERASED' ||
+              latestOther.hp <= 0
+            ) {
+              kills += 1;
+            }
           }
         }
       }
-      if (hitCount >= 2) {
+      if (kills >= 1 || hitCount >= 3) {
+        const lastBannerTick = self.customCounters.lastCritBannerTick ?? -999;
+        if (ctx.tick >= lastBannerTick + CRIT_BANNER_COOLDOWN_TICKS) {
+          self.customCounters.lastCritBannerTick = ctx.tick;
+          ctx.emitVisualCue({
+            type: 'COUNTER_BANNER',
+            pos: { x: target.pos.x, y: target.pos.y },
+            entityId: target.entityId,
+            text:
+              kills >= 1
+                ? `【红灯违章处刑！击杀 ${kills} 名冲锋敌军！】`
+                : `【红灯违章处刑！暴击溅射 ${hitCount} 目标！】`,
+            durationTicks: 34,
+          });
+        }
+      } else if (hitCount >= 2) {
         ctx.emitVisualCue({
           type: 'TEXT_POP',
           pos: { x: target.pos.x, y: target.pos.y },

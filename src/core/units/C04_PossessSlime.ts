@@ -31,7 +31,8 @@ export function createPossessSlimeBehavior(guard: PossessionGuard): UnitBehavior
       }
       if (killer.possessedCount >= 1) return;
       if (ctx.hasStatus(killer, 'UNCOORDINATED')) return;
-      if (guard.isInEnemyAntiGimmickField(killer)) return;
+      // 仅当 C04 自身身处敌方 A05 禁花活领域时才封禁夺舍，避免己方 A05 误封友军 C04
+      if (guard.isInEnemyAntiGimmickField(self)) return;
 
       killer.faction = self.faction;
       killer.possessedCount += 1;
