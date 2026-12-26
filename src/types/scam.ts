@@ -152,6 +152,7 @@ export interface RoundSettlementView {
 export interface EntityRenderItem {
   readonly entityId: EntityId;
   readonly unitId: UnitId;
+  readonly spriteId?: string;
   readonly faction: Faction;
   readonly layer: EntityLayer;
   readonly lifecycle: EntityLifecycle;

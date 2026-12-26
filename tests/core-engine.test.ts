@@ -3,11 +3,13 @@ import {
   BattleEngine,
   CausalDebtLedger,
   EntityPool,
+  PLAYER_BASE_POS,
   TemporalBuffer,
   mergeOverflowUnits,
 } from '@/core';
 import { UNIT_CONFIG_MAP } from '@/data';
 import { createDouyinMockAdapter } from '@/mocks/douyinMock';
+import { BASE_MAX_HP, DEPLOY_ENERGY_INITIAL, DEPLOY_ENERGY_MAX } from '@/types';
 
 describe('确定性主循环与重放', () => {
   it('同 seed + 同指令序列运行 200 ticks 快照 100% 一致', () => {
@@ -379,5 +381,106 @@ describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
     expect(hiveB.phase).toBe('P3');
     expect(hiveB.hp).toBe(hiveB.maxHp);
     expect(hiveB.immuneSystemIds).toContain('S02');
+  });
+});
+
+describe('Phase 1.5：1000 血基地、应急脉冲与战斗中实时派兵', () => {
+  it('基地默认初始化为 1000 HP，HudViewModel 完整填充实时能量与脉冲状态', () => {
+    const engine = new BattleEngine({ seed: 1501 });
+    const snap = engine.getRenderSnapshot();
+    expect(snap.hud.player.maxHp).toBe(BASE_MAX_HP);
+    expect(snap.hud.player.hp).toBe(1000);
+    expect(snap.hud.enemy.maxHp).toBe(1000);
+    expect(snap.hud.enemy.hp).toBe(1000);
+    expect(snap.hud.player.deployEnergy).toBe(DEPLOY_ENERGY_INITIAL);
+    expect(snap.hud.player.deployEnergyMax).toBe(DEPLOY_ENERGY_MAX);
+    expect(snap.hud.player.emergencyPulseReady).toBe(true);
+    expect(snap.hud.enemy.emergencyPulseReady).toBe(true);
+    expect(snap.hud.realTimeDeployEnabled).toBe(true);
+  });
+
+  it('基地首次跌破半血（<=500）触发单次应急脉冲击退敌军、扣 120 血并发 BASE_PULSE', () => {
+    const engine = new BattleEngine({ seed: 1502 });
+    const firstCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: firstCard.cardId, tick: engine.tick });
+    expect(engine.getPhase()).toBe('COMBAT');
+
+    const ctx = engine.getRuleContext();
+    const [enemyNear] = ctx.spawnUnit({
+      unitId: 'A02',
+      faction: 'ENEMY',
+      pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y - 300 },
+    });
+    const hpBefore = enemyNear.hp;
+    const yBefore = enemyNear.pos.y;
+
+    // 首次跌到 480 HP：触发脉冲
+    engine.applyBaseDamage('PLAYER', 520);
+    const snap1 = engine.getRenderSnapshot();
+    expect(snap1.hud.player.hp).toBe(480);
+    expect(snap1.hud.player.emergencyPulseReady).toBe(false);
+    expect(enemyNear.pos.y).toBeLessThan(yBefore - 1500);
+    expect(enemyNear.hp).toBe(hpBefore - 120);
+    expect(snap1.visualCues.some((cue) => cue.type === 'BASE_PULSE')).toBe(true);
+
+    // 再次受击不再重复触发脉冲
+    const hpAfterPulse = enemyNear.hp;
+    engine.applyBaseDamage('PLAYER', 100);
+    expect(engine.getRenderSnapshot().hud.player.hp).toBe(380);
+    expect(enemyNear.hp).toBe(hpAfterPulse);
+  });
+
+  it('战斗中能量确定性回复，DEPLOY_CARD 扣费出兵并替换单槽位；能量不足拒绝出兵', () => {
+    const engine = new BattleEngine({ seed: 1503 });
+    const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
+    expect(engine.getPhase()).toBe('COMBAT');
+
+    // 先推进 25 ticks 回复能量
+    for (let i = 0; i < 25; i += 1) engine.stepTick();
+    const beforeSnap = engine.getRenderSnapshot();
+    const energyBefore = beforeSnap.hud.player.deployEnergy ?? 0;
+    expect(energyBefore).toBeGreaterThan(DEPLOY_ENERGY_INITIAL);
+
+    const cardToDeploy = beforeSnap.hud.draftCards.find((c) => c.unitId !== null)!;
+    const cost = cardToDeploy.cost ?? 25;
+    const countBefore = engine.getRuleContext().getAliveEntities('PLAYER').length;
+
+    engine.dispatchCommand({
+      type: 'DEPLOY_CARD',
+      cardId: cardToDeploy.cardId,
+      tick: engine.tick,
+    });
+
+    const afterSnap = engine.getRenderSnapshot();
+    expect(afterSnap.hud.player.deployEnergy).toBe(energyBefore - cost);
+    expect(afterSnap.hud.draftCards.some((c) => c.cardId === cardToDeploy.cardId)).toBe(false);
+    expect(afterSnap.hud.draftCards).toHaveLength(beforeSnap.hud.draftCards.length);
+    expect(engine.getRuleContext().getAliveEntities('PLAYER').length).toBeGreaterThan(countBefore);
+  });
+
+  it('敌方 AI 在战斗过程中持续动态派兵，且同 seed 下完全确定性一致', () => {
+    const simulate = () => {
+      const engine = new BattleEngine({ seed: 1504 });
+      const card = engine.getRenderSnapshot().hud.draftCards[0];
+      engine.dispatchCommand({ type: 'SELECT_CARD', cardId: card.cardId, tick: engine.tick });
+      const startEnemyEnergy = engine.getRenderSnapshot().hud.enemy.deployEnergy ?? 0;
+      const startEnemyCount = engine.getRuleContext().getAliveEntities('ENEMY').length;
+      for (let i = 0; i < 80; i += 1) engine.stepTick();
+      const snap = engine.getRenderSnapshot();
+      return {
+        startEnemyEnergy,
+        startEnemyCount,
+        endEnemyEnergy: snap.hud.enemy.deployEnergy ?? 0,
+        endEnemyEntities: snap.entities.filter((e) => e.faction === 'ENEMY'),
+      };
+    };
+
+    const a = simulate();
+    const b = simulate();
+    expect(a.endEnemyEntities).toEqual(b.endEnemyEntities);
+    expect(a.endEnemyEnergy).toBe(b.endEnemyEnergy);
+    // 敌方能量实际消耗过（不会一直满额 100 且零出兵）
+    expect(a.endEnemyEnergy).toBeLessThan(DEPLOY_ENERGY_MAX);
   });
 });

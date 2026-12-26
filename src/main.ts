@@ -5,7 +5,8 @@ import { WebCanvasRenderer } from '@/ui/WebCanvasRenderer';
 
 const canvas = document.getElementById('battle-canvas') as HTMLCanvasElement | null;
 const hudRoot = document.getElementById('hud-root');
-const debugPanel = document.getElementById('debug-panel');
+const debugToggle = document.getElementById('debug-toggle') as HTMLButtonElement | null;
+const debugDrawer = document.getElementById('debug-drawer');
 
 if (canvas && hudRoot) {
   const platform = createDouyinMockAdapter();
@@ -15,6 +16,7 @@ if (canvas && hudRoot) {
   renderer.mount((cmd) => {
     engine.dispatchCommand(cmd);
     renderer.render(engine.getRenderSnapshot());
+    updateDebugPanel();
   });
 
   let paused = false;
@@ -24,19 +26,31 @@ if (canvas && hudRoot) {
   const metaEl = document.createElement('div');
   metaEl.className = 'dbg-meta';
 
-  const updateDebugPanel = (): void => {
+  function updateDebugPanel(): void {
     const snap = engine.getRenderSnapshot();
     const pool = engine.getPoolStats();
     metaEl.textContent =
       `场景: ${engine.getScenario()} | 阶段: ${snap.hud.phase}\n` +
       `Tick: ${snap.tick} | 回合: ${snap.hud.round} | 实体: ${snap.entities.length}\n` +
+      `基地: ${snap.hud.player.hp}/${snap.hud.player.maxHp} vs ${snap.hud.enemy.hp}/${snap.hud.enemy.maxHp}\n` +
+      `能量: ${snap.hud.player.deployEnergy ?? 0}/${snap.hud.player.deployEnergyMax ?? 100}\n` +
       `对象池: active=${pool.active} pooled=${pool.pooled} alloc=${pool.allocated}`;
-  };
+  }
 
-  if (debugPanel) {
+  if (debugToggle && debugDrawer) {
+    debugToggle.addEventListener('click', () => {
+      const nextHidden = !debugDrawer.hidden;
+      debugDrawer.hidden = nextHidden;
+      debugToggle.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+      debugToggle.textContent = nextHidden ? '⚙ 调试台' : '✕ 收起';
+      if (!nextHidden) updateDebugPanel();
+    });
+  }
+
+  if (debugDrawer) {
     const title = document.createElement('div');
     title.className = 'dbg-title';
-    title.textContent = 'Phase 1 MVP 试玩控制台';
+    title.textContent = 'Phase 1.5 调试抽屉';
 
     const scenarioLabel = document.createElement('div');
     scenarioLabel.className = 'dbg-group-label';
@@ -128,8 +142,7 @@ if (canvas && hudRoot) {
     });
 
     loopGrid.append(pauseBtn, stepBtn);
-    metaEl.style.whiteSpace = 'pre-line';
-    debugPanel.replaceChildren(
+    debugDrawer.replaceChildren(
       title,
       metaEl,
       scenarioLabel,
@@ -163,7 +176,9 @@ if (canvas && hudRoot) {
       }
       if (stepped) {
         renderer.render(engine.getRenderSnapshot());
-        updateDebugPanel();
+        if (debugDrawer && !debugDrawer.hidden) {
+          updateDebugPanel();
+        }
       }
     }
 

@@ -37,11 +37,19 @@ import type {
   ZoneType,
 } from '@/types';
 import {
+  BASE_EMERGENCY_PULSE_DAMAGE,
+  BASE_EMERGENCY_PULSE_HP_BPS,
+  BASE_EMERGENCY_PULSE_KNOCKBACK,
+  BASE_MAX_HP,
   BPS_BASE,
+  DEPLOY_ENERGY_INITIAL,
+  DEPLOY_ENERGY_MAX,
+  DEPLOY_ENERGY_REGEN_PER_TICK,
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
   MAX_HEARTS,
   MAX_SYSTEM_SLOTS,
+  REFRESH_DRAFT_ENERGY_COST,
   REWIND_WINDOW_TICKS,
   TICK_RATE,
 } from '@/types';
@@ -89,13 +97,18 @@ const DEFAULT_DECK: readonly UnitId[] = [
   'E02',
 ];
 
-const BASE_MAX_HP = 10000;
 const DRAFT_DURATION_TICKS = 12 * TICK_RATE; // 12s
 const MAX_COMBAT_TICKS = 90 * TICK_RATE; // 90s 超时判胜负防卡局
 const NARRATIVE_LOG_STORAGE_KEY = 'glass_terrarium_narrative_log_v1';
+const BASE_PULSE_RADIUS = 3800;
+const DEFAULT_CARD_COST = 25;
+const BASE_PULSE_FLASH_TICKS = 24;
 
-const PLAYER_SPAWN: Vec2Int = { x: Math.floor(LOGICAL_WIDTH / 2), y: LOGICAL_HEIGHT - 1900 };
-const ENEMY_SPAWN: Vec2Int = { x: Math.floor(LOGICAL_WIDTH / 2), y: 2100 };
+export const ENEMY_BASE_POS: Vec2Int = { x: Math.floor(LOGICAL_WIDTH / 2), y: 2900 };
+export const PLAYER_BASE_POS: Vec2Int = { x: Math.floor(LOGICAL_WIDTH / 2), y: 10300 };
+
+const PLAYER_SPAWN: Vec2Int = { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y - 600 };
+const ENEMY_SPAWN: Vec2Int = { x: ENEMY_BASE_POS.x, y: ENEMY_BASE_POS.y + 600 };
 
 const SANCTION_LABELS: Readonly<Record<ProsperitySanctionType, string | null>> = {
   NONE: null,
@@ -176,6 +189,18 @@ export class BattleEngine {
   private enemyBaseHp = BASE_MAX_HP;
   private playerHearts = MAX_HEARTS;
   private enemyHearts = MAX_HEARTS;
+  private playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
+  private enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
+  private playerEmergencyPulseReady = true;
+  private enemyEmergencyPulseReady = true;
+  private playerPulseFlashTicks = 0;
+  private enemyPulseFlashTicks = 0;
+  private enemyHandCards: CardOption[] = [];
+  private enemyNextDeployTick = 0;
+  private nextCardReplaceSeq = 1;
+  private readonly entityHitFlashUntil = new Map<EntityId, number>();
+  private readonly entitySkillFlashUntil = new Map<EntityId, number>();
+  private readonly entityFacingDir = new Map<EntityId, -1 | 1>();
 
   private playerProsperity: ProsperityState = createInitialProsperityState();
   private enemyProsperity: ProsperityState = createInitialProsperityState();
@@ -245,6 +270,7 @@ export class BattleEngine {
       possession: {
         isInEnemyAntiGimmickField: (entity) => this.isInEnemyAntiGimmickField(entity),
         onPossessed: (_victim, killer) => {
+          this.entitySkillFlashUntil.set(killer.entityId, this.currentTick + 12);
           if (this.activeBoss?.state.entityId === killer.entityId) return;
           this.recordUnitDamage(killer.unitId, 50);
         },
@@ -521,8 +547,47 @@ export class BattleEngine {
         break;
       }
 
+      case 'DEPLOY_CARD': {
+        if (this.phase !== 'COMBAT') return;
+        const idx = this.draftCards.findIndex((card) => card.cardId === cmd.cardId);
+        if (idx < 0) return;
+        const card = this.draftCards[idx];
+        const intercepted = this.scamController.interceptCardSelection(
+          this.currentTick,
+          card,
+          this.rng,
+        );
+        this.draftCards[idx] = intercepted.updatedCard;
+        if (intercepted.intercepted) {
+          this.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            text: '这张牌长腿跑了！',
+            durationTicks: 20,
+          });
+          return;
+        }
+        const cost = card.cost ?? DEFAULT_CARD_COST;
+        if (this.playerDeployEnergy < cost) {
+          this.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y },
+            text: '部署能量不足！',
+            durationTicks: 16,
+          });
+          return;
+        }
+        this.playerDeployEnergy = Math.max(0, this.playerDeployEnergy - cost);
+        this.deployCardImmediately('PLAYER', card);
+        this.replaceSingleCardSlot('PLAYER', idx);
+        break;
+      }
+
       case 'REFRESH_DRAFT': {
-        if (this.phase !== 'DRAFT') return;
+        if (this.phase !== 'DRAFT' && this.phase !== 'COMBAT') return;
+        if (this.phase === 'COMBAT') {
+          if (this.playerDeployEnergy < REFRESH_DRAFT_ENERGY_COST) return;
+          this.playerDeployEnergy = Math.max(0, this.playerDeployEnergy - REFRESH_DRAFT_ENERGY_COST);
+        }
         this.triggerEnemyOverloadRadarResponse();
         this.refreshDraftCards();
         break;
@@ -610,7 +675,22 @@ export class BattleEngine {
       return;
     }
 
-    // 2) 应用实体级单方面 2 倍速标记（绝不修改全局 TICK_RATE）
+    // 2) 实时部署能量回复 & 脉冲闪光递减
+    this.playerDeployEnergy = Math.min(
+      DEPLOY_ENERGY_MAX,
+      this.playerDeployEnergy + DEPLOY_ENERGY_REGEN_PER_TICK,
+    );
+    this.enemyDeployEnergy = Math.min(
+      DEPLOY_ENERGY_MAX,
+      this.enemyDeployEnergy + DEPLOY_ENERGY_REGEN_PER_TICK,
+    );
+    if (this.playerPulseFlashTicks > 0) this.playerPulseFlashTicks -= 1;
+    if (this.enemyPulseFlashTicks > 0) this.enemyPulseFlashTicks -= 1;
+
+    // 2b) 敌方 AI 战斗中确定性实时派兵对推
+    this.stepEnemyRealtimeDeploy();
+
+    // 2c) 应用实体级单方面 2 倍速标记（绝不修改全局 TICK_RATE）
     const activeSpeedScam = this.scamController
       .getActiveScams()
       .find(
@@ -627,11 +707,11 @@ export class BattleEngine {
 
     // 3) 记仇挂顶 MVP 尸体酸墨水（每 3 秒滴一次扣基地血）
     if (this.hangedMvpUnitId !== null && (this.currentTick - this.combatStartTick) % (3 * TICK_RATE) === 0) {
-      this.playerBaseHp = Math.max(0, this.playerBaseHp - 220);
+      this.applyBaseDamage('PLAYER', 45);
       this.ruleContext.emitVisualCue({
         type: 'TEXT_POP',
-        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 1200 },
-        text: `晴天娃娃滴酸墨水 -220`,
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 2000 },
+        text: '晴天娃娃滴酸墨水 -45',
         durationTicks: 24,
       });
     }
@@ -693,20 +773,31 @@ export class BattleEngine {
   getRenderSnapshot(): RenderSnapshot {
     const entities: EntityRenderItem[] = this.entities
       .filter((entity) => entity.lifecycle === 'ALIVE' || entity.lifecycle === 'REVIVING')
-      .map((entity) => ({
-        entityId: entity.entityId,
-        unitId: entity.unitId,
-        faction: entity.faction,
-        layer: entity.layer,
-        lifecycle: entity.lifecycle,
-        pos: { x: entity.pos.x, y: entity.pos.y },
-        hp: entity.hp,
-        maxHp: entity.maxHp,
-        stackCount: entity.stackCount,
-        isUncoordinated: this.ruleContext.hasStatus(entity, 'UNCOORDINATED'),
-        isSoulAnchored: this.ruleContext.hasStatus(entity, 'SOUL_ANCHORED'),
-        uiAnchorSlot: entity.uiAnchorSlot,
-      }));
+      .map((entity) => {
+        const hitUntil = this.entityHitFlashUntil.get(entity.entityId) ?? 0;
+        const skillUntil = this.entitySkillFlashUntil.get(entity.entityId) ?? 0;
+        const cfg = this.unitConfigs.get(entity.unitId);
+        const bossCfg = this.activeBoss?.state.entityId === entity.entityId ? this.activeBoss.contract.config : null;
+        return {
+          entityId: entity.entityId,
+          unitId: entity.unitId,
+          spriteId: bossCfg?.spriteId ?? cfg?.spriteId ?? entity.unitId,
+          faction: entity.faction,
+          layer: entity.layer,
+          lifecycle: entity.lifecycle,
+          pos: { x: entity.pos.x, y: entity.pos.y },
+          hp: entity.hp,
+          maxHp: entity.maxHp,
+          stackCount: entity.stackCount,
+          isUncoordinated: this.ruleContext.hasStatus(entity, 'UNCOORDINATED'),
+          isSoulAnchored: this.ruleContext.hasStatus(entity, 'SOUL_ANCHORED'),
+          uiAnchorSlot: entity.uiAnchorSlot,
+          isMoving: entity.isMoving,
+          hitFlashTicks: Math.max(0, hitUntil - this.currentTick),
+          skillFlashTicks: Math.max(0, skillUntil - this.currentTick),
+          facingDir: this.entityFacingDir.get(entity.entityId) ?? (entity.faction === 'PLAYER' ? 1 : -1),
+        };
+      });
 
     const playerAliveCount = entities.filter(
       (e) => e.faction === 'PLAYER' && e.layer === 'BATTLEFIELD',
@@ -738,6 +829,10 @@ export class BattleEngine {
         unitCount: playerAliveCount,
         hearts: this.playerHearts,
         prosperity: this.playerProsperity,
+        deployEnergy: this.playerDeployEnergy,
+        deployEnergyMax: DEPLOY_ENERGY_MAX,
+        emergencyPulseReady: this.playerEmergencyPulseReady,
+        emergencyPulseFlashTicks: this.playerPulseFlashTicks,
       },
       enemy: {
         label: this.activeBoss ? this.activeBoss.contract.config.name : '敌方废案',
@@ -746,11 +841,15 @@ export class BattleEngine {
         unitCount: enemyAliveCount,
         hearts: this.enemyHearts,
         prosperity: this.enemyProsperity,
+        deployEnergy: this.enemyDeployEnergy,
+        deployEnergyMax: DEPLOY_ENERGY_MAX,
+        emergencyPulseReady: this.enemyEmergencyPulseReady,
+        emergencyPulseFlashTicks: this.enemyPulseFlashTicks,
       },
       isHpSwapped: false,
       speed2xActive: this.speed2xRequested,
       countdownDisplayedSec: displayedCountdown,
-      draftCards: this.phase === 'DRAFT' ? this.draftCards : [],
+      draftCards: this.phase === 'DRAFT' || this.phase === 'COMBAT' ? this.draftCards : [],
       activeScams: [],
       ownedSystemIds: this.ownedSystemIds.slice(),
       bossName: bossConfig ? `${bossConfig.name} · ${bossConfig.subtitle}` : null,
@@ -759,6 +858,8 @@ export class BattleEngine {
       bossChapterBanner: bossState?.chapterBannerText ?? null,
       redlineWarningText: warningRemain > 0 ? bossState?.pendingRedlineReason ?? null : null,
       redlineWarningRemainingTicks: warningRemain,
+      realTimeDeployEnabled: true,
+      refreshEnergyCost: REFRESH_DRAFT_ENERGY_COST,
     };
 
     return {
@@ -841,7 +942,18 @@ export class BattleEngine {
     this.unitDamageStats.clear();
     this.playerBaseHp = BASE_MAX_HP;
     this.enemyBaseHp = BASE_MAX_HP;
+    this.playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
+    this.enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
+    this.playerEmergencyPulseReady = true;
+    this.enemyEmergencyPulseReady = true;
+    this.playerPulseFlashTicks = 0;
+    this.enemyPulseFlashTicks = 0;
     this.playerReviveBlockedThisRound = this.ownedSystemIds.includes('S08');
+    if (this.draftCards.length === 0) {
+      this.refreshDraftCards();
+    }
+    this.enemyHandCards = this.generateCardsForFaction('ENEMY');
+    this.enemyNextDeployTick = this.currentTick + 20;
 
     // 应用顺境制裁
     const pending = this.pendingSanctionForNextRound;
@@ -874,38 +986,31 @@ export class BattleEngine {
       this.hangedMvpUnitId = this.lastRoundMvpUnitId ?? this.playerArmyRoster[0] ?? null;
     }
 
-    // 部署双方常规兵力（最多各 18 个初始单位保证清晰度）
-    const pList = this.playerArmyRoster.filter((id) => !this.bannedUnitIds.includes(id)).slice(0, 18);
+    // 部署双方轻量先锋队（高潮由战斗中实时派兵对推持续产生）
+    const pList = this.playerArmyRoster.filter((id) => !this.bannedUnitIds.includes(id)).slice(0, 4);
     pList.forEach((unitId, index) => {
-      const col = index % 5;
-      const row = Math.floor(index / 5);
+      const col = index % 4;
       this.ruleContext.spawnUnit({
         unitId,
         faction: 'PLAYER',
         pos: {
-          x: 1500 + col * 1450 + this.rng.nextInt(-180, 180),
-          y: PLAYER_SPAWN.y - row * 650,
+          x: 2100 + col * 1600 + this.rng.nextInt(-180, 180),
+          y: PLAYER_SPAWN.y - 500 - (index % 2) * 350,
         },
         count: 1,
       });
     });
 
     if (this.mode === 'PVP_DUEL' || this.activeScenario === 'BOSS_LANDLADY') {
-      // 敌方随回合缓慢补兵
-      if (this.round > 1 && this.enemyArmyRoster.length < 14) {
-        const extraId = this.rng.pick(['A01', 'A02', 'B01', 'C02', 'D01', 'D02']);
-        this.enemyArmyRoster.push(extraId);
-      }
-      const eList = this.enemyArmyRoster.slice(0, 16);
+      const eList = this.enemyArmyRoster.slice(0, 4);
       eList.forEach((unitId, index) => {
-        const col = index % 5;
-        const row = Math.floor(index / 5);
+        const col = index % 4;
         this.ruleContext.spawnUnit({
           unitId,
           faction: 'ENEMY',
           pos: {
-            x: 1500 + col * 1450 + this.rng.nextInt(-180, 180),
-            y: ENEMY_SPAWN.y + row * 650,
+            x: 2100 + col * 1600 + this.rng.nextInt(-180, 180),
+            y: ENEMY_SPAWN.y + 500 + (index % 2) * 350,
           },
           count: 1,
         });
@@ -933,7 +1038,7 @@ export class BattleEngine {
       tier: 'BOSS',
       layer: 'BATTLEFIELD',
       lifecycle: 'ALIVE',
-      pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 3100 },
+      pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 4200 },
       vel: { x: 0, y: 0 },
       isMoving: false,
       hp: cfg.maxHp,
@@ -1017,21 +1122,21 @@ export class BattleEngine {
     }
 
     if (!target) {
-      // 无目标时向敌方基地推进并攻击基地
+      // 无目标时向敌方基地推进并按独立 baseDamage 攻城
       if (self.tier !== 'BOSS' && self.attack > 0 && self.moveSpeed > 0) {
-        const goal = self.faction === 'PLAYER' ? ENEMY_SPAWN : PLAYER_SPAWN;
+        const goal = self.faction === 'PLAYER' ? ENEMY_BASE_POS : PLAYER_BASE_POS;
         const dist = intDistance(self.pos, goal);
-        if (dist <= Math.max(self.attackRange, 500)) {
+        if (dist <= Math.max(self.attackRange, 720)) {
           self.isMoving = false;
           self.vel.x = 0;
           self.vel.y = 0;
           if (this.currentTick >= self.nextAttackTick) {
-            const baseDmg = Math.max(1, self.attack);
-            if (self.faction === 'PLAYER') {
-              this.enemyBaseHp = Math.max(0, this.enemyBaseHp - baseDmg);
-            } else {
-              this.playerBaseHp = Math.max(0, this.playerBaseHp - baseDmg);
-            }
+            const cfg = this.unitConfigs.get(self.unitId);
+            const perUnitBaseDmg =
+              cfg?.baseDamage ?? Math.min(120, Math.max(25, Math.floor(self.attack / 2)));
+            const baseDmg = Math.min(180, Math.max(1, perUnitBaseDmg * Math.min(3, self.stackCount)));
+            const targetFaction: PlayableFaction = self.faction === 'PLAYER' ? 'ENEMY' : 'PLAYER';
+            this.applyBaseDamage(targetFaction, baseDmg);
             this.recordUnitDamage(self.unitId, baseDmg);
             this.nextAttackSchedule(self);
           }
@@ -1093,11 +1198,13 @@ export class BattleEngine {
     const vx = Math.floor((dx * moveLen) / dist);
     const vy = Math.floor((dy * moveLen) / dist);
 
-    self.pos.x = clampInt(self.pos.x + vx, 200, LOGICAL_WIDTH - 200);
-    self.pos.y = clampInt(self.pos.y + vy, 300, LOGICAL_HEIGHT - 300);
+    self.pos.x = clampInt(self.pos.x + vx, 360, LOGICAL_WIDTH - 360);
+    self.pos.y = clampInt(self.pos.y + vy, 2300, 10800);
     self.vel.x = vx;
     self.vel.y = vy;
     self.isMoving = vx !== 0 || vy !== 0;
+    if (vx < 0) this.entityFacingDir.set(self.entityId, -1);
+    else if (vx > 0) this.entityFacingDir.set(self.entityId, 1);
   }
 
   private nextAttackSchedule(self: UnitRuntimeState): void {
@@ -1296,6 +1403,163 @@ export class BattleEngine {
     }
   }
 
+  /** 供单测与内部统一结算基地扣血及半血应急击退脉冲 */
+  applyBaseDamage(faction: PlayableFaction, amount: number): void {
+    const clean = Math.max(0, Math.floor(amount));
+    if (clean <= 0) return;
+
+    const threshold = Math.floor((BASE_MAX_HP * BASE_EMERGENCY_PULSE_HP_BPS) / BPS_BASE);
+
+    if (faction === 'PLAYER') {
+      this.playerBaseHp = Math.max(0, this.playerBaseHp - clean);
+      if (this.playerBaseHp > 0 && this.playerBaseHp <= threshold && this.playerEmergencyPulseReady) {
+        this.playerEmergencyPulseReady = false;
+        this.playerPulseFlashTicks = BASE_PULSE_FLASH_TICKS;
+        this.triggerBaseEmergencyPulse('PLAYER', PLAYER_BASE_POS);
+      }
+    } else {
+      this.enemyBaseHp = Math.max(0, this.enemyBaseHp - clean);
+      if (this.enemyBaseHp > 0 && this.enemyBaseHp <= threshold && this.enemyEmergencyPulseReady) {
+        this.enemyEmergencyPulseReady = false;
+        this.enemyPulseFlashTicks = BASE_PULSE_FLASH_TICKS;
+        this.triggerBaseEmergencyPulse('ENEMY', ENEMY_BASE_POS);
+      }
+    }
+  }
+
+  private triggerBaseEmergencyPulse(faction: PlayableFaction, center: Vec2Int): void {
+    const pushDir = faction === 'PLAYER' ? -1 : 1; // 我方向上击退敌军，敌方向下击退我军
+    const radiusSq = BASE_PULSE_RADIUS * BASE_PULSE_RADIUS;
+
+    for (const entity of this.entities.slice()) {
+      if (entity.lifecycle !== 'ALIVE' || entity.layer !== 'BATTLEFIELD') continue;
+      if (faction === 'PLAYER' && entity.faction === 'PLAYER') continue;
+      if (faction === 'ENEMY' && (entity.faction === 'ENEMY' || entity.faction === 'BOSS')) continue;
+      if (intDistSq(entity.pos, center) > radiusSq) continue;
+
+      if (entity.tier !== 'BOSS') {
+        entity.pos.y = clampInt(
+          entity.pos.y + pushDir * BASE_EMERGENCY_PULSE_KNOCKBACK,
+          2300,
+          10800,
+        );
+      }
+      this.ruleContext.dispatchDamage(
+        null,
+        entity.entityId,
+        BASE_EMERGENCY_PULSE_DAMAGE,
+        ['AOE', 'NON_DIRECT'],
+        0,
+      );
+      this.entitySkillFlashUntil.set(entity.entityId, this.currentTick + 10);
+    }
+
+    this.ruleContext.emitVisualCue({
+      type: 'BASE_PULSE',
+      pos: { x: center.x, y: center.y },
+      text: '应急击退脉冲！',
+      durationTicks: BASE_PULSE_FLASH_TICKS,
+    });
+  }
+
+  private generateCardsForFaction(faction: PlayableFaction): CardOption[] {
+    const roster = faction === 'PLAYER' ? this.playerArmyRoster : this.enemyArmyRoster;
+    const boardCounts: Record<UnitId, number> = {};
+    for (const id of roster) {
+      boardCounts[id] = (boardCounts[id] ?? 0) + 1;
+    }
+    const deck = faction === 'PLAYER' ? this.deckUnitIds : ['A01', 'A02', 'B01', 'C02', 'C03', 'D01', 'D02'];
+    return generateDraftOptions({
+      round: this.round,
+      mode: this.mode,
+      deckUnitIds: deck,
+      unitConfigs: this.unitConfigs,
+      currentBoardCounts: boardCounts,
+      heartsRemaining: faction === 'PLAYER' ? this.playerHearts : this.enemyHearts,
+      ownedSystemIds: faction === 'PLAYER' ? this.ownedSystemIds : [],
+      bannedUnitIds: faction === 'PLAYER' ? this.bannedUnitIds : [],
+      prosperityValue: faction === 'PLAYER' ? this.playerProsperity.value : this.enemyProsperity.value,
+      deployEnergy: faction === 'PLAYER' ? this.playerDeployEnergy : this.enemyDeployEnergy,
+      rng: this.rng,
+    }).slice();
+  }
+
+  private deployCardImmediately(faction: PlayableFaction, card: CardOption): void {
+    if (card.actionType === 'DRAW_SYSTEM' && card.systemId) {
+      if (
+        faction === 'PLAYER' &&
+        this.ownedSystemIds.length < MAX_SYSTEM_SLOTS &&
+        !this.ownedSystemIds.includes(card.systemId)
+      ) {
+        this.ownedSystemIds.push(card.systemId);
+        this.ruleContext.emitVisualCue({
+          type: 'TEXT_POP',
+          pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y - 400 },
+          text: `装配系统 ${card.systemId}`,
+          durationTicks: 24,
+        });
+      }
+      return;
+    }
+    if (!card.unitId) return;
+    const spawnBase = faction === 'PLAYER' ? PLAYER_SPAWN : ENEMY_SPAWN;
+    const spawnCount = Math.max(1, Math.min(4, card.spawnCount));
+    const jitterX = this.rng.nextInt(-1800, 1800);
+    const created = this.ruleContext.spawnUnit({
+      unitId: card.unitId,
+      faction,
+      pos: {
+        x: clampInt(spawnBase.x + jitterX, 600, LOGICAL_WIDTH - 600),
+        y: spawnBase.y,
+      },
+      count: spawnCount,
+    });
+    for (const unit of created) {
+      this.entitySkillFlashUntil.set(unit.entityId, this.currentTick + 8);
+    }
+    if (faction === 'PLAYER') {
+      this.lastPickedCardUnitId = card.unitId;
+      this.unitPickStats.set(card.unitId, (this.unitPickStats.get(card.unitId) ?? 0) + 1);
+      this.playerArmyRoster.push(card.unitId);
+    } else {
+      this.enemyArmyRoster.push(card.unitId);
+    }
+  }
+
+  private replaceSingleCardSlot(faction: PlayableFaction, slotIndex: number): void {
+    const cards = this.generateCardsForFaction(faction);
+    if (cards.length === 0) return;
+    const picked = this.rng.pick(cards);
+    const seq = this.nextCardReplaceSeq;
+    this.nextCardReplaceSeq += 1;
+    const freshCard: CardOption = {
+      ...picked,
+      cardId: `rt-${faction.toLowerCase()}-t${this.currentTick}-n${seq}-${picked.unitId ?? picked.systemId ?? 'x'}`,
+      isBlackedOut: false,
+      dodgeRemaining: 0,
+    };
+    if (faction === 'PLAYER') {
+      this.draftCards[slotIndex] = freshCard;
+    } else {
+      this.enemyHandCards[slotIndex] = freshCard;
+    }
+  }
+
+  private stepEnemyRealtimeDeploy(): void {
+    if (this.mode !== 'PVP_DUEL' && this.activeScenario !== 'BOSS_LANDLADY') return;
+    if (this.currentTick < this.enemyNextDeployTick) return;
+    const affordable = this.enemyHandCards
+      .map((card, index) => ({ card, index }))
+      .filter((entry) => entry.card.unitId !== null && (entry.card.cost ?? DEFAULT_CARD_COST) <= this.enemyDeployEnergy);
+    if (affordable.length === 0) return;
+    const chosen = this.rng.pick(affordable);
+    const cost = chosen.card.cost ?? DEFAULT_CARD_COST;
+    this.enemyDeployEnergy = Math.max(0, this.enemyDeployEnergy - cost);
+    this.deployCardImmediately('ENEMY', chosen.card);
+    this.replaceSingleCardSlot('ENEMY', chosen.index);
+    this.enemyNextDeployTick = this.currentTick + this.rng.nextInt(18, 34);
+  }
+
   private recordUnitDamage(unitId: UnitId, amount: number): void {
     this.unitDamageStats.set(unitId, (this.unitDamageStats.get(unitId) ?? 0) + amount);
   }
@@ -1314,6 +1578,9 @@ export class BattleEngine {
     this.zones.length = 0;
     this.visualCues.length = 0;
     this.soulAnchors.length = 0;
+    this.entityHitFlashUntil.clear();
+    this.entitySkillFlashUntil.clear();
+    this.entityFacingDir.clear();
     this.temporalBuffer.clear();
     this.debtLedger.clear();
     if (!keepBoss) {
@@ -1602,6 +1869,9 @@ export class BattleEngine {
             faction === 'PLAYER' && engine.playerReviveBlockedThisRound,
           isSameTickReviveBlocked: (entityId) => engine.sameTickReviveBlocked.has(entityId),
           recordDamageDealt: (srcId, dmg) => {
+            if (dmg > 0) {
+              engine.entityHitFlashUntil.set(targetEntityId, engine.currentTick + 5);
+            }
             if (srcId === null) return;
             const src = engine.getEntity(srcId);
             if (src && src.faction === 'PLAYER') {
