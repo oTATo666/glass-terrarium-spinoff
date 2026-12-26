@@ -12,6 +12,7 @@ import type {
   Vec2Int,
 } from './common';
 import type { CardOption, ProsperityState, VisualCueEvent, ZoneState } from './rule';
+import type { BossStageState } from './boss';
 import type { SystemSlotEvaluation } from './system';
 
 export type UIScamType =
@@ -157,6 +158,18 @@ export interface HudViewModel {
   readonly waveBriefing?: WaveBriefingView | null;
   readonly counterBannerText?: string | null;
   readonly screenShakeTicks?: number;
+  readonly bossId?: BossId | null;
+  readonly bossStageState?: BossStageState | null;
+  readonly bossPhaseIndex?: 1 | 2 | 3;
+  readonly bossMaxPhases?: number;
+  readonly bossPhaseHp?: number;
+  readonly bossPhaseMaxHp?: number;
+  readonly bossIntermissionTicksRemaining?: number;
+  readonly bossIntermissionMaxTicks?: number;
+  readonly bossNextPhaseTitle?: string | null;
+  readonly bossCutinText?: string | null;
+  readonly bossCutinSubtitle?: string | null;
+  readonly bossCutinTicks?: number;
 }
 
 /** 回合/整局结算展示数据 */
@@ -194,6 +207,9 @@ export interface EntityRenderItem {
   readonly hitFlashTicks?: number;
   readonly skillFlashTicks?: number;
   readonly facingDir?: -1 | 1;
+  readonly bossPhaseIndex?: 1 | 2 | 3;
+  readonly bossStageState?: BossStageState;
+  readonly attackAnimTicks?: number;
 }
 
 /** 完整单帧渲染快照 */

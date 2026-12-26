@@ -116,7 +116,7 @@ describe('DS-P1-01 静态配置表完整性', () => {
     const landlady = requireBoss('BOSS_LANDLADY');
     expect(landlady.tier).toBe('SURFACE');
     expect(landlady.startsUncoordinated).toBe(false);
-    expect(landlady.phases).toEqual(['P1', 'P2']);
+    expect(landlady.phases).toEqual(['P1', 'P2', 'P3']);
     expect(landlady.name).toContain('记仇老板娘');
 
     const hive = requireBoss('BOSS_HIVE');

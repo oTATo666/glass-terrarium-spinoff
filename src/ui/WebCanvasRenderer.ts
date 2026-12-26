@@ -9,7 +9,7 @@ import type {
 } from '@/types';
 import { COORD_SCALE, STAGE_HEIGHT, STAGE_WIDTH } from '@/types';
 import { ENEMY_BASE_POS, PLAYER_BASE_POS } from '@/core';
-import { getPixelSprite } from '@/data';
+import { drawBossArt, drawBossDomeSilhouette, drawCharacterArt } from './art';
 import {
   DraftCardTray,
   PIXEL_FONT_FAMILY,
@@ -17,32 +17,29 @@ import {
   PortraitHud,
   ScamOverlayRenderer,
   SettlementModal,
-  drawPixelSpriteToCanvas,
 } from './components';
 
 const ZONE_STYLES: Readonly<
-  Record<ZoneState['type'], { fill: string; stroke: string; label: string; propId?: string }>
+  Record<ZoneState['type'], { fill: string; stroke: string; label: string }>
 > = {
   PUDDLE: {
-    fill: 'rgba(42, 143, 138, 0.24)',
-    stroke: 'rgba(98, 230, 216, 0.72)',
-    label: '积水',
-    propId: 'PROP_PUDDLE',
+    fill: 'rgba(42, 168, 160, 0.22)',
+    stroke: 'rgba(98, 230, 216, 0.78)',
+    label: '积水区',
   },
   SILENCE: {
     fill: 'rgba(130, 140, 178, 0.20)',
-    stroke: 'rgba(180, 195, 232, 0.62)',
-    label: '静音',
+    stroke: 'rgba(180, 195, 232, 0.65)',
+    label: '静音场',
   },
   ANTI_GIMMICK: {
-    fill: 'rgba(255, 209, 102, 0.14)',
-    stroke: 'rgba(255, 209, 102, 0.85)',
+    fill: 'rgba(255, 209, 102, 0.12)',
+    stroke: 'rgba(255, 209, 102, 0.88)',
     label: '禁花活',
-    propId: 'PROP_ANTI_GIMMICK',
   },
   READ_ONLY: {
     fill: 'rgba(167, 139, 250, 0.18)',
-    stroke: 'rgba(167, 139, 250, 0.78)',
+    stroke: 'rgba(167, 139, 250, 0.82)',
     label: '只读区',
   },
   INK_BLACKOUT: {
@@ -54,7 +51,6 @@ const ZONE_STYLES: Readonly<
     fill: 'rgba(255, 46, 85, 0.24)',
     stroke: 'rgba(255, 46, 85, 0.95)',
     label: '即死封锁',
-    propId: 'PROP_REDLINE_WARN',
   },
   PARADOX_ROOM: {
     fill: 'rgba(109, 75, 214, 0.20)',
@@ -73,17 +69,24 @@ const ZONE_STYLES: Readonly<
   },
 };
 
+/** 确定性荧光尘埃种子表（28 颗，无随机） */
+const MOTE_SEEDS: readonly { x: number; y: number; r: number; speed: number; phase: number }[] =
+  Array.from({ length: 28 }, (_, i) => ({
+    x: ((i * 197 + 83) % 860) + 20,
+    y: ((i * 313 + 140) % 1020) + 160,
+    r: 1.8 + (i % 3) * 1.1,
+    speed: 0.35 + (i % 5) * 0.14,
+    phase: i * 0.85,
+  }));
+
 /**
- * 浏览器 Canvas 9:16 像素离屏缓存渲染桥接层（Phase 1.5 重做）。
- * - 暗调蓝紫玻璃温室 × 绯红故障像素风；
- * - 离屏缓存全部 21 组 PixelSpriteSpec（正常帧 + hitPalette 受击帧），全程禁用抗锯齿；
- * - 完整绘制双方 1000 血基地、2 帧动画兵种/Boss、场地道具、应急冲击波、晴天娃娃与 UI 组件。
+ * 精致 2D 粗描边怪谈渲染桥接层（Canvas 2D 矢量分层 + 深邃琉璃温室 + 立体琉璃祭坛）。
+ * 全程平滑抗锯齿精绘、确定性 tick 驱动、保留防重叠飘字队列与 D02 空降标注。
  */
 export class WebCanvasRenderer implements IRendererBridge {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly hudRoot: HTMLElement;
-  private readonly spriteCache = new Map<string, HTMLCanvasElement>();
   private commandSink: ((cmd: PlayerCommand) => void) | null = null;
   private latestSnapshot: RenderSnapshot | null = null;
 
@@ -124,7 +127,7 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
     this.canvas = canvas;
     this.ctx = context;
-    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.imageSmoothingEnabled = true;
     this.hudRoot = hudRoot;
   }
 
@@ -159,7 +162,7 @@ export class WebCanvasRenderer implements IRendererBridge {
 
   render(snapshot: RenderSnapshot): void {
     this.latestSnapshot = snapshot;
-    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.imageSmoothingEnabled = true;
     this.drawBattlefield(snapshot);
 
     this.hud?.render(snapshot.hud);
@@ -181,147 +184,34 @@ export class WebCanvasRenderer implements IRendererBridge {
     this.commandSink = null;
   }
 
-  private getCachedSpriteCanvas(
-    spriteId: string,
-    frameIndex: number,
-    useHitPalette: boolean,
-  ): HTMLCanvasElement | null {
-    const spec = getPixelSprite(spriteId);
-    if (!spec || spec.frames.length === 0) return null;
-    const normalizedFrame = ((frameIndex % spec.frames.length) + spec.frames.length) % spec.frames.length;
-    const key = `${spec.id}:${normalizedFrame}:${useHitPalette ? 'hit' : 'norm'}`;
-    const cached = this.spriteCache.get(key);
-    if (cached) return cached;
-
-    const offscreen = document.createElement('canvas');
-    drawPixelSpriteToCanvas(offscreen, spec, normalizedFrame, 1, useHitPalette);
-    this.spriteCache.set(key, offscreen);
-    return offscreen;
-  }
-
-  private drawPixelSprite(
-    spriteId: string,
-    cx: number,
-    cy: number,
-    drawScale: number,
-    tick: number,
-    options: {
-      readonly useHitPalette?: boolean;
-      readonly flipX?: boolean;
-      readonly fastAnim?: boolean;
-      readonly alpha?: number;
-    } = {},
-  ): boolean {
-    const spec = getPixelSprite(spriteId);
-    if (!spec) return false;
-    const frameTicks = Math.max(
-      2,
-      options.fastAnim ? Math.floor(spec.frameTicks * 0.65) : spec.frameTicks,
-    );
-    const frameIndex = Math.floor(tick / frameTicks) % spec.frames.length;
-    const offscreen = this.getCachedSpriteCanvas(
-      spriteId,
-      frameIndex,
-      options.useHitPalette === true,
-    );
-    if (!offscreen) return false;
-
-    const drawW = spec.width * drawScale;
-    const drawH = spec.height * drawScale;
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    if (options.alpha !== undefined) ctx.globalAlpha = options.alpha;
-    ctx.translate(Math.round(cx), Math.round(cy));
-    if (options.flipX) ctx.scale(-1, 1);
-    ctx.drawImage(offscreen, Math.round(-drawW / 2), Math.round(-drawH / 2), drawW, drawH);
-    ctx.restore();
-    return true;
-  }
-
   private drawBattlefield(snapshot: RenderSnapshot): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
-    // 确定性像素微震屏（基于逻辑 tick，严禁原生随机/时间）
+    // 确定性微震屏（基于逻辑 tick）
     const shakeTicks = snapshot.hud.screenShakeTicks ?? 0;
-    const shakeX = shakeTicks > 0 ? ((snapshot.tick % 2 === 0 ? 1 : -1) * Math.min(6, shakeTicks)) : 0;
-    const shakeY = shakeTicks > 0 ? ((snapshot.tick % 3 === 0 ? -1 : 1) * Math.min(5, shakeTicks)) : 0;
+    const shakeX =
+      shakeTicks > 0 ? (snapshot.tick % 2 === 0 ? 1 : -1) * Math.min(6, shakeTicks) : 0;
+    const shakeY =
+      shakeTicks > 0 ? (snapshot.tick % 3 === 0 ? -1 : 1) * Math.min(5, shakeTicks) : 0;
     ctx.save();
     if (shakeX !== 0 || shakeY !== 0) {
       ctx.translate(shakeX, shakeY);
     }
 
-    // 1) 暗调蓝紫玻璃温室背景
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
-    bgGrad.addColorStop(0, C.bgOuter);
-    bgGrad.addColorStop(0.28, C.bgMid);
-    bgGrad.addColorStop(0.68, C.bgPanel);
-    bgGrad.addColorStop(1, C.bgOuter);
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+    // 1) 深邃午夜靛紫温室背景
+    this.drawGreenhouseBackdrop(snapshot);
 
-    // 温室穹顶拱筋暗纹
-    ctx.strokeStyle = 'rgba(98, 230, 216, 0.08)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(STAGE_WIDTH / 2, 1180, 620, Math.PI, 0);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(STAGE_WIDTH / 2, 1180, 480, Math.PI, 0);
-    ctx.stroke();
-
-    // 冷青像素地砖网格（限定在主战场区域 200 ~ 1150）
-    ctx.strokeStyle = 'rgba(98, 230, 216, 0.11)';
-    ctx.lineWidth = 2;
-    for (let x = 90; x < STAGE_WIDTH; x += 90) {
-      ctx.beginPath();
-      ctx.moveTo(x, 200);
-      ctx.lineTo(x, 1140);
-      ctx.stroke();
-    }
-    for (let y = 210; y <= 1110; y += 90) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(STAGE_WIDTH, y);
-      ctx.stroke();
-    }
-
-    // 扫描线微纹理
-    ctx.fillStyle = 'rgba(7, 6, 15, 0.16)';
-    for (let y = 0; y < STAGE_HEIGHT; y += 6) {
-      ctx.fillRect(0, y, STAGE_WIDTH, 2);
-    }
-
-    // 绯红 / 冷青双线故障中线
-    const midY = (ENEMY_BASE_POS.y + PLAYER_BASE_POS.y) / (2 * COORD_SCALE);
-    ctx.strokeStyle = 'rgba(255, 46, 85, 0.45)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([18, 12]);
-    ctx.beginPath();
-    ctx.moveTo(0, midY - 2);
-    ctx.lineTo(STAGE_WIDTH, midY - 2);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(98, 230, 216, 0.45)';
-    ctx.beginPath();
-    ctx.moveTo(0, midY + 2);
-    ctx.lineTo(STAGE_WIDTH, midY + 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 顶部晴天娃娃挂件（像素 PROP_TERU_DOLL）
-    this.drawHangingDolls(snapshot.tick);
-
-    // 2) 绘制战场区域与像素道具
+    // 2) 战场功能性地面区域
     for (const zone of snapshot.zones) {
       this.drawZone(zone, snapshot.tick);
     }
 
-    // 3) 绘制双方 1000 血像素基地
-    this.drawBaseStructure('ENEMY', snapshot);
-    this.drawBaseStructure('PLAYER', snapshot);
+    // 3) 双方立体琉璃祭坛基地
+    this.drawGlassAltarBase('ENEMY', snapshot);
+    this.drawGlassAltarBase('PLAYER', snapshot);
 
-    // 4) 绘制战场像素单位与 Boss（按 y 排序营造伪纵深）
+    // 4) 战场 2D 精绘单位与 Boss（按 y 排序营造纵深）
     const fieldEntities = snapshot.entities
       .filter((entity) => entity.layer === 'BATTLEFIELD')
       .slice()
@@ -331,15 +221,11 @@ export class WebCanvasRenderer implements IRendererBridge {
       this.drawEntity(entity, snapshot.tick);
     }
 
-    // 5) 绘制冲击波、空投/裂隙特效，以及防重叠合并后的轻量飘字队列
+    // 5) 冲击波、空投/裂隙特效 + 防重叠合并飘字队列
     const textCues: VisualCueEvent[] = [];
     for (const cue of snapshot.visualCues) {
       if (cue.type === 'COUNTER_BANNER') continue;
-      if (
-        cue.type === 'BASE_PULSE' ||
-        cue.type === 'PLAYER_DROP' ||
-        cue.type === 'ENEMY_RIFT'
-      ) {
+      if (cue.type === 'BASE_PULSE' || cue.type === 'PLAYER_DROP' || cue.type === 'ENEMY_RIFT') {
         this.drawVisualCue(cue, snapshot.tick);
         if (cue.type === 'BASE_PULSE' && cue.text) {
           textCues.push(cue);
@@ -349,6 +235,422 @@ export class WebCanvasRenderer implements IRendererBridge {
       }
     }
     this.drawMergedFloatingTexts(textCues, snapshot.tick);
+
+    ctx.restore();
+  }
+
+  private drawGreenhouseBackdrop(snapshot: RenderSnapshot): void {
+    const ctx = this.ctx;
+    const tick = snapshot.tick;
+
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
+    skyGrad.addColorStop(0, '#070516');
+    skyGrad.addColorStop(0.24, '#130f2c');
+    skyGrad.addColorStop(0.55, '#191438');
+    skyGrad.addColorStop(0.84, '#0f0c24');
+    skyGrad.addColorStop(1, '#070512');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+
+    // 穹顶冷月光晕
+    const moonGlow = ctx.createRadialGradient(450, 210, 20, 450, 260, 420);
+    moonGlow.addColorStop(0, 'rgba(130, 232, 245, 0.22)');
+    moonGlow.addColorStop(0.45, 'rgba(109, 75, 214, 0.12)');
+    moonGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = moonGlow;
+    ctx.fillRect(0, 0, STAGE_WIDTH, 680);
+
+    // 幕间撤退期间：在穹顶玻璃后方渲染巨型 Boss 暗影剪影 + 发光双瞳
+    const stageState = snapshot.hud.bossStageState;
+    if (
+      snapshot.hud.bossId &&
+      (stageState === 'RETREATING' || stageState === 'INTERMISSION')
+    ) {
+      drawBossDomeSilhouette(
+        ctx,
+        snapshot.hud.bossId,
+        STAGE_WIDTH / 2,
+        290,
+        snapshot.hud.bossPhaseIndex ?? 1,
+        tick,
+      );
+    }
+
+    // 哥特玻璃穹顶拱肋
+    ctx.save();
+    ctx.strokeStyle = 'rgba(128, 224, 218, 0.16)';
+    ctx.lineWidth = 5;
+    for (const radius of [560, 430, 300]) {
+      ctx.beginPath();
+      ctx.arc(STAGE_WIDTH / 2, 560, radius, Math.PI, 0);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 3;
+    for (let i = -3; i <= 3; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(STAGE_WIDTH / 2, 16);
+      ctx.quadraticCurveTo(STAGE_WIDTH / 2 + i * 110, 240, STAGE_WIDTH / 2 + i * 165, 560);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3 道斜射冷月光束
+    ctx.save();
+    for (let i = 0; i < 3; i += 1) {
+      const bx = 110 + i * 260;
+      const beamGrad = ctx.createLinearGradient(bx, 0, bx + 160, 980);
+      beamGrad.addColorStop(0, 'rgba(155, 245, 240, 0.08)');
+      beamGrad.addColorStop(0.65, 'rgba(155, 245, 240, 0.03)');
+      beamGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(bx, 0);
+      ctx.lineTo(bx + 120, 0);
+      ctx.lineTo(bx + 290, 1080);
+      ctx.lineTo(bx + 110, 1080);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 精致透视琉璃地砖网格（主战场 240 ~ 1110）
+    ctx.save();
+    ctx.strokeStyle = 'rgba(98, 230, 216, 0.11)';
+    ctx.lineWidth = 1.6;
+    for (let i = -5; i <= 5; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(STAGE_WIDTH / 2 + i * 68, 250);
+      ctx.lineTo(STAGE_WIDTH / 2 + i * 118, 1120);
+      ctx.stroke();
+    }
+    for (let r = 0; r <= 9; r += 1) {
+      const t = r / 9;
+      const y = 250 + t * t * 870;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(STAGE_WIDTH, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 中央炼金星阵 + 双色中线
+    const midY = (ENEMY_BASE_POS.y + PLAYER_BASE_POS.y) / (2 * COORD_SCALE);
+    ctx.save();
+    ctx.translate(STAGE_WIDTH / 2, midY);
+    ctx.scale(1, 0.44);
+    ctx.rotate(tick * 0.008);
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.20)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 160, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(98, 230, 216, 0.18)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 112, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 46, 85, 0.36)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([18, 14]);
+    ctx.beginPath();
+    ctx.moveTo(0, midY - 2);
+    ctx.lineTo(STAGE_WIDTH, midY - 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(98, 230, 216, 0.38)';
+    ctx.beginPath();
+    ctx.moveTo(0, midY + 2);
+    ctx.lineTo(STAGE_WIDTH, midY + 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // 确定性漂浮荧光尘埃
+    ctx.save();
+    for (const mote of MOTE_SEEDS) {
+      const mx = mote.x + Math.sin(tick * 0.03 + mote.phase) * 14;
+      const my = ((mote.y - tick * mote.speed) % 1020 + 1020) % 1020 + 140;
+      const alpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(tick * 0.08 + mote.phase));
+      ctx.fillStyle = `rgba(140, 245, 238, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, mote.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawGlassAltarBase(side: 'PLAYER' | 'ENEMY', snapshot: RenderSnapshot): void {
+    const ctx = this.ctx;
+    const pos = side === 'PLAYER' ? PLAYER_BASE_POS : ENEMY_BASE_POS;
+    const cx = pos.x / COORD_SCALE;
+    const cy = pos.y / COORD_SCALE;
+    const sideHud = side === 'PLAYER' ? snapshot.hud.player : snapshot.hud.enemy;
+    const ratio = sideHud.maxHp > 0 ? Math.max(0, Math.min(1, sideHud.hp / sideHud.maxHp)) : 0;
+    const isPlayer = side === 'PLAYER';
+    const accent = isPlayer ? C.cyan : C.crimson;
+    const accentDeep = isPlayer ? '#104954' : '#5c1129';
+    const pulseReady = sideHud.emergencyPulseReady === true;
+    const pulseFlash = (sideHud.emergencyPulseFlashTicks ?? 0) > 0;
+    const floatY = Math.sin(snapshot.tick * 0.1 + (isPlayer ? 0 : Math.PI)) * 5;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // 祭坛投影
+    const shadow = ctx.createRadialGradient(0, 28, 10, 0, 28, 96);
+    shadow.addColorStop(0, 'rgba(6, 4, 14, 0.7)');
+    shadow.addColorStop(1, 'rgba(6, 4, 14, 0)');
+    ctx.fillStyle = shadow;
+    ctx.beginPath();
+    ctx.ellipse(0, 28, 96, 30, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 应急脉冲旋转护盾环
+    if (pulseReady || pulseFlash) {
+      ctx.save();
+      ctx.translate(0, 12);
+      ctx.scale(1, 0.42);
+      ctx.rotate(snapshot.tick * 0.05 * (isPlayer ? 1 : -1));
+      ctx.strokeStyle = pulseFlash ? C.gold : accent;
+      ctx.lineWidth = pulseFlash ? 6 : 3;
+      ctx.setLineDash([18, 12]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 88, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 多阶八角琉璃底座
+    for (let layer = 0; layer < 2; layer += 1) {
+      const rx = 68 - layer * 16;
+      const ry = 26 - layer * 7;
+      const ly = 20 - layer * 14;
+      const baseGrad = ctx.createLinearGradient(-rx, ly, rx, ly);
+      baseGrad.addColorStop(0, accentDeep);
+      baseGrad.addColorStop(0.5, '#2b2450');
+      baseGrad.addColorStop(1, accentDeep);
+      ctx.fillStyle = baseGrad;
+      ctx.strokeStyle = '#090612';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(0, ly, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = `${accent}aa`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // 悬浮水晶核心
+    ctx.save();
+    ctx.translate(0, -18 + floatY);
+    const coreGlow = ctx.createRadialGradient(0, 0, 4, 0, 0, 56);
+    coreGlow.addColorStop(0, pulseFlash ? 'rgba(255,209,102,0.85)' : `${accent}66`);
+    coreGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = coreGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
+    ctx.fill();
+
+    const crystalGrad = ctx.createLinearGradient(-22, -40, 22, 34);
+    crystalGrad.addColorStop(0, '#ffffff');
+    crystalGrad.addColorStop(0.35, accent);
+    crystalGrad.addColorStop(1, accentDeep);
+    ctx.fillStyle = crystalGrad;
+    ctx.strokeStyle = '#090612';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.lineTo(24, -6);
+    ctx.lineTo(14, 30);
+    ctx.lineTo(0, 38);
+    ctx.lineTo(-14, 30);
+    ctx.lineTo(-24, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 随血量出现的渐进发光裂纹
+    if (ratio < 0.7) {
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-6, -24);
+      ctx.lineTo(4, -6);
+      ctx.lineTo(-4, 12);
+      ctx.stroke();
+    }
+    if (ratio < 0.4) {
+      ctx.strokeStyle = C.crimson;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(12, -16);
+      ctx.lineTo(-2, 4);
+      ctx.lineTo(10, 22);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 精致基地血条
+    const barW = 120;
+    const barY = isPlayer ? 54 : -68;
+    ctx.fillStyle = 'rgba(7, 6, 15, 0.9)';
+    ctx.fillRect(-barW / 2 - 2, barY - 2, barW + 4, 12);
+    ctx.strokeStyle = C.gold;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(-barW / 2 - 2, barY - 2, barW + 4, 12);
+    ctx.fillStyle = accent;
+    ctx.fillRect(-barW / 2, barY, Math.round(barW * ratio), 8);
+
+    ctx.restore();
+  }
+
+  private drawZone(zone: ZoneState, tick: number): void {
+    const ctx = this.ctx;
+    const style = ZONE_STYLES[zone.type];
+    const cx = zone.center.x / COORD_SCALE;
+    const cy = zone.center.y / COORD_SCALE;
+    const r = zone.radius / COORD_SCALE;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, style.fill);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = style.stroke;
+    ctx.lineWidth = zone.type === 'REDLINE_LOCK' ? 4 : 2.5;
+    ctx.setLineDash(zone.type === 'REDLINE_LOCK' ? [14, 8] : [10, 8]);
+    ctx.lineDashOffset = -tick * 0.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = style.stroke;
+    ctx.font = `bold 17px ${PIXEL_FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(style.label, cx, cy - r + 22);
+    ctx.restore();
+  }
+
+  private drawEntity(entity: EntityRenderItem, tick: number): void {
+    const ctx = this.ctx;
+    const cx = entity.pos.x / COORD_SCALE;
+    const cy = entity.pos.y / COORD_SCALE;
+    const isBoss = entity.unitId.startsWith('BOSS_');
+
+    // Boss 幕间期间彻底离开主战场（改为穹顶剪影）
+    if (isBoss && entity.bossStageState === 'INTERMISSION') {
+      return;
+    }
+
+    const isPlayer = entity.faction === 'PLAYER';
+    const isHit = (entity.hitFlashTicks ?? 0) > 0;
+    const isAttacking = (entity.attackAnimTicks ?? 0) > 0;
+
+    ctx.save();
+
+    if (isBoss) {
+      const stage = entity.bossStageState ?? 'ENGAGED';
+      if (stage === 'RETURNING') {
+        // 进化返场光柱
+        const beam = ctx.createLinearGradient(cx, 0, cx, cy + 80);
+        beam.addColorStop(0, 'rgba(255, 209, 102, 0.36)');
+        beam.addColorStop(1, 'rgba(255, 46, 85, 0)');
+        ctx.fillStyle = beam;
+        ctx.fillRect(cx - 88, 0, 176, cy + 80);
+      }
+
+      drawBossArt(ctx, entity.unitId, cx, cy, {
+        phaseIndex: entity.bossPhaseIndex ?? 1,
+        scale: 1.55,
+        tick,
+        isHit,
+        alpha: stage === 'RETREATING' ? 0.55 : 1,
+      });
+
+      // 无坐标态紫青故障虚线框
+      if (entity.isUncoordinated) {
+        ctx.strokeStyle = tick % 8 < 4 ? C.purple : C.cyan;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 6]);
+        ctx.strokeRect(cx - 94, cy - 94, 188, 188);
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      return;
+    }
+
+    const drawScale =
+      entity.unitId === 'D01' ? 1.48 : entity.unitId === 'D01_MINION' ? 0.88 : 1.18;
+
+    // 阵营脚底薄环
+    ctx.save();
+    ctx.translate(cx, cy + 24 * drawScale);
+    ctx.scale(1, 0.36);
+    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.72)' : 'rgba(255, 46, 85, 0.72)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22 * drawScale, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    drawCharacterArt(ctx, entity.unitId, cx, cy, {
+      scale: drawScale,
+      tick,
+      isMoving: entity.isMoving === true,
+      isHit,
+      isReviving: entity.lifecycle === 'REVIVING',
+      isAttacking,
+      flipX: entity.facingDir === -1,
+      alpha: entity.lifecycle === 'REVIVING' ? 0.65 : 1,
+    });
+
+    // 灵魂锚点徽标
+    if (entity.isSoulAnchored) {
+      ctx.fillStyle = C.purple;
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx + 26, cy - 28, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 合体 ×10 金角标
+    if (entity.stackCount > 1) {
+      const bx = cx + 18;
+      const by = cy - 52;
+      ctx.fillStyle = C.bgDeep;
+      ctx.fillRect(bx, by, 44, 22);
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, by, 44, 22);
+      ctx.fillStyle = C.gold;
+      ctx.font = `bold 15px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`×${entity.stackCount}`, bx + 22, by + 12);
+    }
+
+    // 精致炼金双层血条
+    const barW = 54;
+    const barH = 7;
+    const ratio = entity.maxHp > 0 ? Math.max(0, Math.min(1, entity.hp / entity.maxHp)) : 0;
+    const barY = cy - 42 * drawScale;
+    ctx.fillStyle = 'rgba(7, 6, 15, 0.92)';
+    ctx.fillRect(cx - barW / 2 - 2, barY - 2, barW + 4, barH + 4);
+    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.65)' : 'rgba(255, 46, 85, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(cx - barW / 2 - 2, barY - 2, barW + 4, barH + 4);
+    ctx.fillStyle = isPlayer ? C.cyan : C.crimson;
+    ctx.fillRect(cx - barW / 2, barY, Math.round(barW * ratio), barH);
 
     ctx.restore();
   }
@@ -447,187 +749,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
   }
 
-  private drawHangingDolls(tick: number): void {
-    const ctx = this.ctx;
-    const xs = [110, 270, 630, 790];
-    for (let i = 0; i < xs.length; i += 1) {
-      const sway = Math.round(Math.sin(tick * 0.08 + i * 1.4) * 6);
-      const x = xs[i];
-      ctx.strokeStyle = 'rgba(98, 230, 216, 0.25)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x, 128);
-      ctx.lineTo(x + sway, 178);
-      ctx.stroke();
-      this.drawPixelSprite('PROP_TERU_DOLL', x + sway, 198, 3, tick + i * 5);
-    }
-  }
-
-  private drawBaseStructure(side: 'PLAYER' | 'ENEMY', snapshot: RenderSnapshot): void {
-    const ctx = this.ctx;
-    const pos = side === 'PLAYER' ? PLAYER_BASE_POS : ENEMY_BASE_POS;
-    const cx = pos.x / COORD_SCALE;
-    const cy = pos.y / COORD_SCALE;
-    const spriteId = side === 'PLAYER' ? 'BASE_PLAYER' : 'BASE_ENEMY';
-    const sideHud = side === 'PLAYER' ? snapshot.hud.player : snapshot.hud.enemy;
-    const pulseReady = sideHud.emergencyPulseReady === true;
-    const pulseFlash = (sideHud.emergencyPulseFlashTicks ?? 0) > 0;
-
-    // 底座阴影
-    ctx.fillStyle = 'rgba(7, 6, 15, 0.58)';
-    ctx.fillRect(cx - 56, cy + 36, 112, 16);
-
-    // 应急脉冲护盾像素虚框
-    if (pulseReady || pulseFlash) {
-      ctx.save();
-      ctx.strokeStyle = pulseFlash ? C.crimson : side === 'PLAYER' ? C.cyan : C.gold;
-      ctx.lineWidth = pulseFlash ? 5 : 3;
-      ctx.setLineDash([12, 8]);
-      ctx.strokeRect(cx - 60, cy - 60, 120, 120);
-      ctx.restore();
-    }
-
-    this.drawPixelSprite(spriteId, cx, cy, 4, snapshot.tick, {
-      useHitPalette: pulseFlash,
-    });
-
-    // 紧凑像素血量标签（直接挂基地上方/下方）
-    const ratio = sideHud.maxHp > 0 ? Math.max(0, Math.min(1, sideHud.hp / sideHud.maxHp)) : 0;
-    const barW = 104;
-    const barY = side === 'PLAYER' ? cy + 54 : cy - 62;
-    ctx.fillStyle = C.bgDeep;
-    ctx.fillRect(cx - barW / 2 - 2, barY - 2, barW + 4, 12);
-    ctx.fillStyle = side === 'PLAYER' ? C.cyan : C.crimson;
-    ctx.fillRect(cx - barW / 2, barY, Math.round(barW * ratio), 8);
-  }
-
-  private drawZone(zone: ZoneState, tick: number): void {
-    const ctx = this.ctx;
-    const style = ZONE_STYLES[zone.type];
-    const cx = zone.center.x / COORD_SCALE;
-    const cy = zone.center.y / COORD_SCALE;
-    const r = zone.radius / COORD_SCALE;
-
-    ctx.save();
-    ctx.fillStyle = style.fill;
-    ctx.strokeStyle = style.stroke;
-    ctx.lineWidth = 3;
-    ctx.setLineDash(zone.type === 'REDLINE_LOCK' ? [12, 6] : [10, 8]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    if (style.propId) {
-      this.drawPixelSprite(style.propId, cx, cy, 4, tick, { alpha: 0.72 });
-    }
-
-    ctx.fillStyle = style.stroke;
-    ctx.font = `bold 18px ${PIXEL_FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(style.label, cx, cy - r + 24);
-    ctx.restore();
-  }
-
-  private drawEntity(entity: EntityRenderItem, tick: number): void {
-    const ctx = this.ctx;
-    const cx = entity.pos.x / COORD_SCALE;
-    const cy = entity.pos.y / COORD_SCALE;
-    const isBoss = entity.unitId.startsWith('BOSS_');
-    const isPlayer = entity.faction === 'PLAYER';
-    const spriteId = entity.spriteId ?? entity.unitId;
-    const drawScale = isBoss ? 5 : entity.unitId === 'D01' ? 5 : entity.unitId === 'D01_MINION' ? 3 : 4;
-    const halfH = (isBoss ? 24 : 16) * (drawScale / 2);
-
-    // 移动时带轻微像素步频弹跳
-    const bobOffset =
-      entity.isMoving === true ? (Math.floor(tick / 4) % 2 === 0 ? -4 : 0) : 0;
-
-    ctx.save();
-
-    // 地面像素影
-    ctx.fillStyle = 'rgba(7, 6, 15, 0.55)';
-    const shadowW = isBoss ? 92 : 46;
-    ctx.fillRect(cx - shadowW / 2, cy + halfH - 8, shadowW, 10);
-
-    // 无坐标态紫青故障虚线框
-    if (entity.isUncoordinated) {
-      ctx.strokeStyle = tick % 8 < 4 ? C.purple : C.cyan;
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 6]);
-      ctx.strokeRect(cx - halfH - 12, cy - halfH - 12, (halfH + 12) * 2, (halfH + 12) * 2);
-      ctx.setLineDash([]);
-    }
-
-    // 技能/受击光环
-    if ((entity.skillFlashTicks ?? 0) > 0) {
-      ctx.strokeStyle = C.gold;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(cx - halfH - 6, cy - halfH - 6, (halfH + 6) * 2, (halfH + 6) * 2);
-    }
-
-    // 阵营脚底识别条
-    ctx.fillStyle = isPlayer ? C.cyan : isBoss ? C.purple : C.crimson;
-    ctx.fillRect(cx - (isBoss ? 44 : 22), cy + halfH - 6, isBoss ? 88 : 44, 4);
-
-    // 核心像素模型绘制
-    const drawn = this.drawPixelSprite(spriteId, cx, cy + bobOffset, drawScale, tick, {
-      useHitPalette: (entity.hitFlashTicks ?? 0) > 0,
-      flipX: entity.facingDir === -1,
-      fastAnim: entity.isMoving === true,
-      alpha: entity.lifecycle === 'REVIVING' ? 0.5 : 1,
-    });
-
-    if (!drawn) {
-      // 极少数未命中像素表时的兜底像素方块
-      ctx.fillStyle = isPlayer ? C.cyan : C.crimson;
-      ctx.fillRect(cx - 22, cy - 22, 44, 44);
-    }
-
-    // 灵魂锚点像素图标浮标
-    if (entity.isSoulAnchored) {
-      this.drawPixelSprite('PROP_SOUL_ANCHOR', cx + halfH - 4, cy - halfH + 4, 2, tick);
-    }
-
-    // 复活读条像素进度条
-    if (entity.lifecycle === 'REVIVING') {
-      const p = (tick % 60) / 60;
-      ctx.fillStyle = C.bgDeep;
-      ctx.fillRect(cx - 26, cy + halfH + 4, 52, 8);
-      ctx.fillStyle = C.gold;
-      ctx.fillRect(cx - 24, cy + halfH + 6, Math.round(48 * p), 4);
-    }
-
-    // 合体 ×10 像素金角标
-    if (entity.stackCount > 1) {
-      const bx = cx + halfH - 18;
-      const by = cy - halfH - 14;
-      ctx.fillStyle = C.bgDeep;
-      ctx.fillRect(bx, by, 48, 24);
-      ctx.strokeStyle = C.gold;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(bx, by, 48, 24);
-      ctx.fillStyle = C.gold;
-      ctx.font = `bold 16px ${PIXEL_FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`×${entity.stackCount}`, bx + 24, by + 13);
-    }
-
-    // 锐利像素血条
-    const barW = isBoss ? 124 : 52;
-    const barH = isBoss ? 10 : 6;
-    const ratio = entity.maxHp > 0 ? Math.max(0, Math.min(1, entity.hp / entity.maxHp)) : 0;
-    const barY = cy - halfH - 18 + bobOffset;
-    ctx.fillStyle = C.bgDeep;
-    ctx.fillRect(cx - barW / 2 - 2, barY - 2, barW + 4, barH + 4);
-    ctx.fillStyle = isPlayer ? C.cyan : isBoss ? C.purple : C.crimson;
-    ctx.fillRect(cx - barW / 2, barY, Math.round(barW * ratio), barH);
-
-    ctx.restore();
-  }
-
   private drawVisualCue(cue: VisualCueEvent, currentTick: number): void {
     if (!cue.pos) return;
     const age = currentTick - cue.tick;
@@ -637,7 +758,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     const cy = cue.pos.y / COORD_SCALE;
     const ctx = this.ctx;
 
-    // 基地半血应急脉冲扩散波
     if (cue.type === 'BASE_PULSE') {
       const r = 60 + progress * 340;
       const alpha = Math.max(0, 1 - progress);
@@ -656,30 +776,31 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.restore();
     }
 
-    // 我方空投青色光柱 + 落地波纹
     if (cue.type === 'PLAYER_DROP') {
       const alpha = Math.max(0, 1 - progress);
-      const beamW = Math.max(8, (1 - progress) * 56);
+      const beamW = Math.max(8, (1 - progress) * 58);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = 'rgba(98, 230, 216, 0.36)';
-      ctx.fillRect(cx - beamW / 2, Math.max(200, cy - 420), beamW, 420);
+      const beamGrad = ctx.createLinearGradient(cx, Math.max(200, cy - 420), cx, cy + 16);
+      beamGrad.addColorStop(0, 'rgba(98, 230, 216, 0)');
+      beamGrad.addColorStop(1, 'rgba(98, 230, 216, 0.45)');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(cx - beamW / 2, Math.max(200, cy - 420), beamW, 436);
       ctx.strokeStyle = C.cyan;
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(cx, cy + 12, 22 + progress * 74, 0, Math.PI * 2);
+      ctx.arc(cx, cy + 12, 22 + progress * 76, 0, Math.PI * 2);
       ctx.stroke();
       ctx.font = `bold 14px ${PIXEL_FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.fillStyle = C.cyan;
-      ctx.fillText('空投部署', cx, cy - 36 - age);
+      ctx.fillText('空投部署', cx, cy - 40 - age);
       ctx.restore();
     }
 
-    // 敌方绯红裂隙传送特效（D02 空降堵门附带醒目标注）
     if (cue.type === 'ENEMY_RIFT') {
       const alpha = Math.max(0, 1 - progress);
-      const h = 110 * (1 - progress * 0.45);
+      const h = 112 * (1 - progress * 0.45);
       const w = 18 + Math.sin(progress * Math.PI) * 34;
       ctx.save();
       ctx.globalAlpha = alpha;

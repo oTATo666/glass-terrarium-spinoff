@@ -21,11 +21,11 @@ export const PHASE1_BOSSES: readonly BossConfig[] = [
     spriteId: 'BOSS_LANDLADY',
     startsUncoordinated: false,
     cosmicPenaltyRateBps: 0,
-    phases: ['P1', 'P2'],
+    phases: ['P1', 'P2', 'P3'],
     mechanismSummary:
-      'P1 破框吞牌：选牌倒计时未结束时提前破框入场，吃掉双方三选一中战力最高的 1 张牌，并永久禁用本回合双方「上回合输出最高」的兵种；P2 半血锁血（p2TriggerHpBps = 5000），将场地一角化为即死封锁区（触发前强制预警 30 ticks），并在血条处伪造假空血（fakeEmptyHpBps = 1500）诱导交大招。',
+      '三阶段撤退进化战（每阶段独立 2000 血锁血，禁一套秒杀）：P1 破框吞牌并禁用上回合 MVP；打空后撤退穹顶幕间休整（返还 +30 能量并派镜面鹅群护卫）；P2 绯红双剪形态返场，触发假空血诈骗与 30 tick 红线即死封锁；P3 觉醒丝线轮盘形态返场，高频交替双角红线处刑。',
     counterSummary:
-      '识破假空血不交关键爆发；在即死红线预警窗口内撤出封锁区，并围绕被禁用的 MVP 兵种提前准备替补体系。',
+      '击退阶段时趁幕间快速清护卫并攒费换反制牌；识破 P2 假空血，并在 P2/P3 红线预警窗口内撤出封锁区。',
     params: {
       devourTopCardCount: 1,
       banMvpUnitCount: 1,
@@ -54,9 +54,9 @@ export const PHASE1_BOSSES: readonly BossConfig[] = [
     cosmicPenaltyRateBps: 2500,
     phases: ['P1', 'P2', 'P3'],
     mechanismSummary:
-      'P1 灵魂锚点：4 名十倍体型装甲护卫进场，专给玩家单位和基地贴灵魂锚点，谁复活/读档谁被劫持进母巢陷阱格；P2 同步化身窗口：本体阵亡触发 8 秒（160 ticks）重组窗口，战场边缘与玩家卡槽 UI 同时刷出 3 个隐藏化身，漏掉任意 1 个即满血复活并永久免疫窗口期内用过的所有系统；P3 零号背刺：读取玩家历史日志，将历史胜率最高卡组与操作日志喂给 Boss 精准反制。',
+      '三阶段撤退进化战（独立血条 3500 / 4000 / 4500）：P1 生物茧壳无坐标态，派 4 名高血护卫并贴灵魂锚点；打空后撤退幕间（返还 +30 能量并派复活甲鹅群试探）；P2 裂壳复眼返场，同步刷出 3 个隐藏化身（战场边缘 + 2 个 UI 角落，点爆全部削去 50% 当前阶段血量，超时则免疫当前系统）；P3 零号叙事觉醒返场，读取历史日志封禁主力并高频贴灵魂锚点。',
     counterSummary:
-      '先派调频过载雷达 E02 持续照射赋予坐标破除无坐标态，再逐个点掉 3 个隐藏化身（含 UI 化身）打断重组；P3 换用冷门残缺组合打乱历史日志反制。',
+      'P1 先派 E02 雷达照出坐标；P2 迅速点爆 3 个隐藏化身重创母巢；P3 切换冷门组合并把握幕间休整喘息。',
     params: {
       guardianCount: 4,
       guardianScaleBps: 100000,

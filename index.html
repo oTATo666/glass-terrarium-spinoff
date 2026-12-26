@@ -62,6 +62,50 @@
         filter: saturate(1.28) hue-rotate(-14deg);
       }
 
+      /* 暗调琉璃炼金终端质感增强 */
+      @keyframes alchemyShimmer {
+        0% {
+          background-position: 0% 50%;
+        }
+        100% {
+          background-position: 200% 50%;
+        }
+      }
+
+      @keyframes cardBreath {
+        0%, 100% {
+          box-shadow: 0 0 10px rgba(98, 230, 216, 0.16), 2px 3px 0 #07060f;
+        }
+        50% {
+          box-shadow: 0 0 16px rgba(255, 209, 102, 0.28), 2px 3px 0 #07060f;
+        }
+      }
+
+      .alchemy-shimmer {
+        background-size: 200% 100%;
+        animation: alchemyShimmer 2.8s linear infinite;
+      }
+
+      .draft-card--ready {
+        animation: cardBreath 2.4s ease-in-out infinite;
+      }
+
+      .portrait-hud,
+      .draft-card-tray,
+      .scam-overlay,
+      .settlement-modal {
+        letter-spacing: 0.2px;
+      }
+
+      #app-shell {
+        border: 2px solid #ffd166;
+        box-shadow:
+          0 0 0 2px #07060f,
+          0 0 0 3px rgba(98, 230, 216, 0.45),
+          0 0 34px rgba(109, 75, 214, 0.26),
+          0 24px 64px rgba(0, 0, 0, 0.85);
+      }
+
       /* 默认折叠的右上角调试抽屉按钮 */
       #debug-toggle {
         position: fixed;

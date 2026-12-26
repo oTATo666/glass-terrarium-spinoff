@@ -231,9 +231,15 @@ export class RulePipeline {
       }
     }
 
-    // 同步 Boss 状态血量
+    // 同步 Boss 状态血量（撤退/幕间锁血期间保持阶段血量为 0）
     if (bossInfo) {
-      bossInfo.state.hp = target.hp;
+      if (bossInfo.state.stageState === 'ENGAGED') {
+        bossInfo.state.hp = target.hp;
+        bossInfo.state.phaseHp = target.hp;
+      } else {
+        bossInfo.state.hp = 0;
+        bossInfo.state.phaseHp = 0;
+      }
     }
 
     const actualDamage = Math.max(0, prevHp - target.hp);

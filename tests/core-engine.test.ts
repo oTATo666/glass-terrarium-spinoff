@@ -334,23 +334,78 @@ describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
     }
   });
 
-  it('记仇老板娘：破框吞牌 + P2 假空血 + 30 tick 红线预警', () => {
+  it('记仇老板娘三阶段：P1 破框吞牌 → 撤退幕间(+30能量+不可攻击) → P2 假空血+红线 → P3 击破胜利', () => {
     const engine = new BattleEngine({ seed: 808 });
     engine.startScenario('BOSS_LANDLADY');
     const draftSnap = engine.getRenderSnapshot();
     expect(draftSnap.hud.draftCards.length).toBeLessThanOrEqual(2);
     expect(draftSnap.hud.bossChapterBanner).not.toBeNull();
+    expect(draftSnap.hud.bossCutinText).toContain('壹');
+
+    // 进入战斗并放置原地高血量肉盾桩（远离右下红线区），确保完整验证三阶段流转
+    const card = draftSnap.hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: card.cardId, tick: engine.tick });
+    const [wall] = engine.getRuleContext().spawnUnit({
+      unitId: 'D01',
+      faction: 'PLAYER',
+      pos: { x: 1800, y: 9400 },
+    });
+    wall.maxHp = 999999;
+    wall.hp = 999999;
+    wall.attack = 0;
+    wall.moveSpeed = 0;
 
     const bossState = engine.getActiveBossState()!;
+    expect(bossState.phase).toBe('P1');
+    expect(bossState.stageState).toBe('ENGAGED');
+    expect(bossState.phaseMaxHp).toBe(2000);
+
+    const energyBefore = engine.getRenderSnapshot().hud.player.deployEnergy ?? 0;
+    // 打空 P1 血条：强制锁血不死、返还 +30 能量、进入 RETREATING
     engine.getRuleContext().dispatchDamage(null, bossState.entityId, 9999, ['DIRECT'], 0);
+    expect(bossState.stageState).toBe('RETREATING');
+    expect(bossState.phaseHp).toBe(0);
+    expect(engine.getPhase()).toBe('COMBAT');
+    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(Math.min(100, energyBefore + 30));
+
+    // 20 ticks 后进入 INTERMISSION，期间 Boss 不可被伤害
+    for (let i = 0; i < 20; i += 1) engine.stepTick();
+    expect(bossState.stageState).toBe('INTERMISSION');
+    const offFieldHit = engine.getRuleContext().dispatchDamage(null, bossState.entityId, 999, ['DIRECT'], 0);
+    expect(offFieldHit.cancelled).toBe(true);
+
+    // 推进至 P2 返场完成（将小兵攻击归零，避免非 Boss 单位提前拆爆基地干扰三阶段状态机断言）
+    for (let i = 0; i < 210 && !(bossState.phase === 'P2' && bossState.stageState === 'ENGAGED'); i += 1) {
+      for (const e of engine.getRuleContext().getAliveEntities('ENEMY')) {
+        if (e.tier !== 'BOSS') e.attack = 0;
+      }
+      engine.stepTick();
+    }
     expect(bossState.phase).toBe('P2');
+    expect(bossState.stageState).toBe('ENGAGED');
     expect(bossState.fakeEmptyHpActive).toBe(true);
     expect(engine.getRenderSnapshot().hud.bossDisplayedHp).toBe(0);
     expect(engine.getRenderSnapshot().hud.redlineWarningRemainingTicks).toBe(30);
+
+    // 击破 P2 → 幕间 2 → P3 返场 → 击破 P3 正式结算胜利
+    engine.getRuleContext().dispatchDamage(null, bossState.entityId, 9999, ['DIRECT'], 0);
+    expect(bossState.stageState).toBe('RETREATING');
+    for (let i = 0; i < 210 && !(bossState.phase === 'P3' && bossState.stageState === 'ENGAGED'); i += 1) {
+      for (const e of engine.getRuleContext().getAliveEntities('ENEMY')) {
+        if (e.tier !== 'BOSS') e.attack = 0;
+      }
+      engine.stepTick();
+    }
+    expect(bossState.phase).toBe('P3');
+    expect(bossState.stageState).toBe('ENGAGED');
+    expect(bossState.fakeEmptyHpActive).toBe(false);
+
+    engine.getRuleContext().dispatchDamage(null, bossState.entityId, 9999, ['DIRECT'], 0);
+    expect(engine.getPhase()).toBe('ROUND_RESULT');
+    expect(engine.getRenderSnapshot().settlement?.didWin).toBe(true);
   });
 
-  it('废案母巢：E02 破无坐标态 + P2 点爆 3 化身击杀 / 超时满血复活免疫系统', () => {
-    // 场景 A：玩家手动部署 E02 破无坐标态 + 点爆 3 化身彻底击杀
+  it('废案母巢三阶段：E02 破无坐标态 → P2 同步化身窗口削血/超时免疫系统 → P3 击破胜利', () => {
     const engineKill = new BattleEngine({ seed: 909 });
     engineKill.startScenario('BOSS_HIVE');
     const hiveA = engineKill.getActiveBossState()!;
@@ -361,17 +416,34 @@ describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
     const radarCard = engineKill.getRenderSnapshot().hud.draftCards.find((c) => c.unitId === 'E02')!;
     expect(radarCard).toBeDefined();
     engineKill.dispatchCommand({ type: 'DEPLOY_CARD', cardId: radarCard.cardId, tick: engineKill.tick });
-
-    // 推进 45 ticks 让 E02 照射破除无坐标态
     for (let i = 0; i < 45; i += 1) engineKill.stepTick();
     expect(hiveA.isUncoordinated).toBe(false);
 
-    // 打空母巢触发 P2 8 秒化身窗口
+    // 放置肉盾桩确保幕间护卫潮不会在验证 P2/P3 期间提前推爆基地
+    const [wallA] = engineKill.getRuleContext().spawnUnit({
+      unitId: 'D01',
+      faction: 'PLAYER',
+      pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y - 1200 },
+    });
+    wallA.maxHp = 999999;
+    wallA.hp = 999999;
+    wallA.attack = 0;
+    wallA.moveSpeed = 0;
+
+    // 击破 P1 → 撤退幕间 1（+30 能量）→ 返场进入 P2 并刷出 3 个隐藏化身
+    const eBefore = engineKill.getRenderSnapshot().hud.player.deployEnergy ?? 0;
     engineKill.getRuleContext().dispatchDamage(null, hiveA.entityId, 99999, ['DIRECT'], 0);
+    expect(hiveA.stageState).toBe('RETREATING');
+    expect(engineKill.getRenderSnapshot().hud.player.deployEnergy).toBe(Math.min(100, eBefore + 30));
+
+    for (let i = 0; i < 210 && !(hiveA.phase === 'P2' && hiveA.stageState === 'ENGAGED'); i += 1) {
+      engineKill.stepTick();
+    }
     expect(hiveA.phase).toBe('P2');
+    expect(hiveA.stageState).toBe('ENGAGED');
     expect(hiveA.avatars).toHaveLength(3);
 
-    // 手动连续点击每个化身 2 次
+    // 连续点击每个化身 2 次全部击碎 → 削减母巢 50% P2 血量
     for (const avatar of hiveA.avatars.slice()) {
       engineKill.dispatchCommand({
         type: 'CLICK_UI_AVATAR',
@@ -385,18 +457,41 @@ describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
       });
     }
     engineKill.stepTick();
+    expect(hiveA.phaseHp).toBe(Math.floor(hiveA.phaseMaxHp / 2));
+    expect(engineKill.getRenderSnapshot().hud.counterBannerText).toContain('化身全破');
+
+    // 击破剩余 P2 → 幕间 2 → P3 返场 → 击破 P3 胜利
+    engineKill.getRuleContext().dispatchDamage(null, hiveA.entityId, 99999, ['DIRECT'], 0);
+    expect(hiveA.stageState).toBe('RETREATING');
+    for (let i = 0; i < 210 && !(hiveA.phase === 'P3' && hiveA.stageState === 'ENGAGED'); i += 1) {
+      engineKill.stepTick();
+    }
+    expect(hiveA.phase).toBe('P3');
+    expect(hiveA.stageState).toBe('ENGAGED');
+
+    engineKill.getRuleContext().dispatchDamage(null, hiveA.entityId, 99999, ['DIRECT'], 0);
     expect(engineKill.getPhase()).toBe('ROUND_RESULT');
     expect(engineKill.getRenderSnapshot().settlement?.didWin).toBe(true);
 
-    // 场景 B：超时未清完化身 → 满血复活 + 免疫已装备系统 S02 + 进入 P3
+    // 场景 B：P2 化身窗口超时未清完 → 免疫已装备系统 S02
     const engineTimeout = new BattleEngine({ seed: 910 });
     engineTimeout.startScenario('BOSS_HIVE');
+    const [wallB] = engineTimeout.getRuleContext().spawnUnit({
+      unitId: 'D01',
+      faction: 'PLAYER',
+      pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y - 1200 },
+    });
+    wallB.maxHp = 999999;
+    wallB.hp = 999999;
+    wallB.attack = 0;
+    wallB.moveSpeed = 0;
     const hiveB = engineTimeout.getActiveBossState()!;
     engineTimeout.getRuleContext().dispatchDamage(null, hiveB.entityId, 99999, ['DIRECT'], 0);
+    for (let i = 0; i < 210 && !(hiveB.phase === 'P2' && hiveB.stageState === 'ENGAGED'); i += 1) {
+      engineTimeout.stepTick();
+    }
     expect(hiveB.phase).toBe('P2');
     for (let i = 0; i < 165; i += 1) engineTimeout.stepTick();
-    expect(hiveB.phase).toBe('P3');
-    expect(hiveB.hp).toBe(hiveB.maxHp);
     expect(hiveB.immuneSystemIds).toContain('S02');
   });
 });

@@ -456,6 +456,7 @@ export class BattleEngine {
   private nextCardReplaceSeq = 1;
   private readonly entityHitFlashUntil = new Map<EntityId, number>();
   private readonly entitySkillFlashUntil = new Map<EntityId, number>();
+  private readonly entityAttackAnimUntil = new Map<EntityId, number>();
   private readonly entityFacingDir = new Map<EntityId, -1 | 1>();
 
   private playerProsperity: ProsperityState = createInitialProsperityState();
@@ -597,6 +598,9 @@ export class BattleEngine {
       onFakeEmptyHpCleared: () => {
         this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
       },
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
     });
 
     const hive = createBossHiveContract({
@@ -627,6 +631,9 @@ export class BattleEngine {
       },
       onHiveFullyDefeated: () => {
         this.finishCombatRound(true);
+      },
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
       },
     });
 
@@ -1031,6 +1038,14 @@ export class BattleEngine {
       this.counterBannerText = null;
     }
 
+    if (this.activeBoss && this.activeBoss.state.cutinTicks > 0) {
+      this.activeBoss.state.cutinTicks -= 1;
+      if (this.activeBoss.state.cutinTicks <= 0) {
+        this.activeBoss.state.cutinText = null;
+        this.activeBoss.state.cutinSubtitle = null;
+      }
+    }
+
     if (this.phase === 'PREP') {
       if (this.currentTick >= this.prepDeadlineTick) {
         this.startCombatPhase();
@@ -1159,8 +1174,10 @@ export class BattleEngine {
       .map((entity) => {
         const hitUntil = this.entityHitFlashUntil.get(entity.entityId) ?? 0;
         const skillUntil = this.entitySkillFlashUntil.get(entity.entityId) ?? 0;
+        const atkUntil = this.entityAttackAnimUntil.get(entity.entityId) ?? 0;
         const cfg = this.unitConfigs.get(entity.unitId);
-        const bossCfg = this.activeBoss?.state.entityId === entity.entityId ? this.activeBoss.contract.config : null;
+        const bossInfo = this.activeBoss?.state.entityId === entity.entityId ? this.activeBoss : null;
+        const bossCfg = bossInfo?.contract.config ?? null;
         return {
           entityId: entity.entityId,
           unitId: entity.unitId,
@@ -1178,7 +1195,10 @@ export class BattleEngine {
           isMoving: entity.isMoving,
           hitFlashTicks: Math.max(0, hitUntil - this.currentTick),
           skillFlashTicks: Math.max(0, skillUntil - this.currentTick),
+          attackAnimTicks: Math.max(0, atkUntil - this.currentTick),
           facingDir: this.entityFacingDir.get(entity.entityId) ?? (entity.faction === 'PLAYER' ? 1 : -1),
+          bossPhaseIndex: bossInfo?.state.currentPhaseIndex,
+          bossStageState: bossInfo?.state.stageState,
         };
       });
 
@@ -1246,8 +1266,20 @@ export class BattleEngine {
       activeScams: [],
       ownedSystemIds: this.ownedSystemIds.slice(),
       bossName: bossConfig ? `${bossConfig.name} · ${bossConfig.subtitle}` : null,
-      bossDisplayedHp: bossState ? bossState.hp : 0,
-      bossMaxHp: bossState ? bossState.maxHp : 0,
+      bossDisplayedHp: bossState ? bossState.phaseHp : 0,
+      bossMaxHp: bossState ? bossState.phaseMaxHp : 0,
+      bossId: bossState ? bossState.bossId : null,
+      bossStageState: bossState ? bossState.stageState : null,
+      bossPhaseIndex: bossState ? bossState.currentPhaseIndex : undefined,
+      bossMaxPhases: bossState ? bossState.maxPhases : undefined,
+      bossPhaseHp: bossState ? bossState.phaseHp : undefined,
+      bossPhaseMaxHp: bossState ? bossState.phaseMaxHp : undefined,
+      bossIntermissionTicksRemaining: bossState ? bossState.intermissionTicksRemaining : undefined,
+      bossIntermissionMaxTicks: bossState ? bossState.intermissionMaxTicks : undefined,
+      bossNextPhaseTitle: bossState ? bossState.nextPhaseTitle : null,
+      bossCutinText: bossState && bossState.cutinTicks > 0 ? bossState.cutinText : null,
+      bossCutinSubtitle: bossState && bossState.cutinTicks > 0 ? bossState.cutinSubtitle ?? null : null,
+      bossCutinTicks: bossState ? bossState.cutinTicks : 0,
       bossChapterBanner:
         this.currentTick < this.bossChapterBannerUntilTick
           ? bossState?.chapterBannerText ?? null
@@ -1685,13 +1717,53 @@ export class BattleEngine {
       chapterBannerText: null,
       pendingRedlineTick: null,
       pendingRedlineReason: null,
+      stageState: 'ENGAGED',
+      currentPhaseIndex: 1,
+      maxPhases: Math.max(1, cfg.phases.length),
+      phaseHp: cfg.maxHp,
+      phaseMaxHp: cfg.maxHp,
+      intermissionTicksRemaining: 0,
+      intermissionMaxTicks: 160,
+      nextPhaseTitle: '',
+      cutinText: null,
+      cutinSubtitle: null,
+      cutinTicks: 0,
     };
 
     this.activeBoss = { contract, state };
     contract.onEnter(state, this.narrativeLog, this.ruleContext);
+    // 同步阶段初始独立血量到实体本身（防止三阶段总血量误赋给 P1）
+    if (state.phaseMaxHp > 0) {
+      bossEntity.maxHp = state.phaseMaxHp;
+      bossEntity.hp = state.phaseHp;
+    }
+  }
+
+  private grantPlayerEnergy(amount: number): void {
+    const clean = Math.max(0, Math.floor(amount));
+    if (clean <= 0) return;
+    this.playerDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.playerDeployEnergy + clean);
+    this.ruleContext.emitVisualCue({
+      type: 'TEXT_POP',
+      pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y - 300 },
+      text: `⚡ 返还 +${clean} 部署能量！`,
+      durationTicks: 34,
+    });
   }
 
   private stepEntityCombatAi(self: UnitRuntimeState): void {
+    // Boss 撤退 / 幕间 / 返场期间离场，不移动也不攻击
+    if (
+      self.tier === 'BOSS' &&
+      this.activeBoss?.state.entityId === self.entityId &&
+      this.activeBoss.state.stageState !== 'ENGAGED'
+    ) {
+      self.isMoving = false;
+      self.vel.x = 0;
+      self.vel.y = 0;
+      return;
+    }
+
     const behavior = this.behaviors.get(self.unitId);
     const enemies = this.entities.filter(
       (other) =>
@@ -1699,7 +1771,12 @@ export class BattleEngine {
         other.layer === 'BATTLEFIELD' &&
         other.lifecycle === 'ALIVE' &&
         other.tier !== 'AVATAR' &&
-        !this.areAllies(self, other),
+        !this.areAllies(self, other) &&
+        !(
+          other.tier === 'BOSS' &&
+          this.activeBoss?.state.entityId === other.entityId &&
+          this.activeBoss.state.stageState !== 'ENGAGED'
+        ),
     );
 
     // 无可攻击单位：推进至敌方基地或直接攻城
@@ -1740,6 +1817,7 @@ export class BattleEngine {
             const targetFaction: PlayableFaction = self.faction === 'PLAYER' ? 'ENEMY' : 'PLAYER';
             this.applyBaseDamage(targetFaction, baseDmg);
             this.recordUnitDamage(self.unitId, baseDmg);
+            this.entityAttackAnimUntil.set(self.entityId, this.currentTick + 8);
             this.nextAttackSchedule(self);
           }
         } else {
@@ -1768,6 +1846,7 @@ export class BattleEngine {
         if (shouldDefaultAttack) {
           this.ruleContext.dispatchDamage(self.entityId, target.entityId, self.attack, ['DIRECT'], 0);
         }
+        this.entityAttackAnimUntil.set(self.entityId, this.currentTick + 8);
         this.nextAttackSchedule(self);
       }
     } else if (self.moveSpeed > 0) {
@@ -1906,10 +1985,10 @@ export class BattleEngine {
       return;
     }
 
-    // 阴间围城通关判定：所有波次已出完且场上无存活/复活中敌军与 Boss
+    // 阴间围城通关判定：所有波次已出完且场上无 Boss（含幕间休整中）与存活/复活敌军
     if (this.activeScenario === 'SIEGE_NIGHTMARE') {
       const wave = this.getCurrentSiegeWave();
-      if (this.siegeNextWaveIndex >= wave.subWaves.length) {
+      if (this.siegeNextWaveIndex >= wave.subWaves.length && this.activeBoss === null) {
         const hasRemainingEnemies = this.entities.some(
           (e) =>
             e.layer === 'BATTLEFIELD' &&
@@ -2227,6 +2306,7 @@ export class BattleEngine {
     this.soulAnchors.length = 0;
     this.entityHitFlashUntil.clear();
     this.entitySkillFlashUntil.clear();
+    this.entityAttackAnimUntil.clear();
     this.entityFacingDir.clear();
     this.temporalBuffer.clear();
     this.debtLedger.clear();

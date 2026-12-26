@@ -1,7 +1,10 @@
 import type {
   BossConfig,
   BossContract,
+  BossPhaseId,
   BossRuntimeState,
+  DamageEvent,
+  EntityId,
   NarrativeLogSummary,
   PlayerCommand,
   RuleContext,
@@ -27,8 +30,8 @@ const FALLBACK_HIVE_CONFIG: BossConfig = {
   startsUncoordinated: true,
   cosmicPenaltyRateBps: 2500,
   phases: ['P1', 'P2', 'P3'],
-  mechanismSummary: 'P1 灵魂锚点 + P2 8 秒 3 化身（含 UI 角落）重组窗口 + P3 零号背刺。',
-  counterSummary: '用 E02 调频过载雷达破除无坐标态，并在 8 秒内点爆全部化身。',
+  mechanismSummary: '三阶段撤退进化战（3500/4000/4500）：P1 茧壳护卫 → P2 裂壳同步化身 → P3 零号叙事觉醒。',
+  counterSummary: 'P1 用 E02 雷达破除无坐标态；P2 点爆 3 个隐藏化身重创母巢；P3 把握幕间休整收官。',
   params: {
     guardianCount: 4,
     guardianScaleBps: 100000,
@@ -53,30 +56,252 @@ export interface HiveHooks {
   ) => void;
   readonly removeUiAvatarScam: (avatarEntityId: number) => void;
   readonly onHiveFullyDefeated: (bossEntityId: number) => void;
+  readonly grantPlayerEnergy: (amount: number) => void;
 }
 
+const PHASE_MAX_HPS: readonly [number, number, number] = [3500, 4000, 4500];
+const PHASE_IDS: readonly [BossPhaseId, BossPhaseId, BossPhaseId] = ['P1', 'P2', 'P3'];
+const RETREAT_TICKS = 20;
+const INTERMISSION_TICKS = 160;
+const INTERMISSION_FAST_TICKS = 40;
+const RETURN_TICKS = 20;
+const ENGAGED_Y = 4200;
+const DOME_Y = 2700;
+const RETREAT_ENERGY_REFUND = 30;
 const ANCHOR_INTERVAL_TICKS = 80;
+const P3_ANCHOR_INTERVAL_TICKS = 55;
 
 /**
- * 【废案母巢 · 同步化身】（跨时间线顶级灾厄 Boss）
- * - 初始自带 UNCOORDINATED 无坐标态，须 E02 调频过载雷达持续照射赋予坐标；
- * - P1：召唤 4 名护卫，周期给玩家单位及基地贴灵魂锚点（劫持复活落点）；
- * - P2：首次倒下开启 8 秒（160 ticks）重组窗口，同时刷出 3 个化身（1 个战场边缘 + 2 个 UI 角落）；
- *       全部摧毁则彻底击杀母巢，漏掉任意 1 个则满血复活并永久免疫窗口期内已装备的系统，转入 P3；
- * - P3：读取历史对局日志，弹出章节名横幅并封禁最常用主力。
+ * 【废案母巢 · 同步化身】三阶段撤退进化灾厄 Boss：
+ * - P1（壹 · 生物茧壳）：初始无坐标态（须 E02 照射破除）+ 4 名高血护卫 + 灵魂锚点；打空 3500 血撤退幕间 1。
+ * - P2（贰 · 裂壳同步化身）：外露复眼与触须，刷出 3 个隐藏化身（战场边缘 + 2 个 UI 角落）；
+ *   窗口内全破削去母巢 50% P2 血量，超时则免疫已装备系统；打空 4000 血撤退幕间 2。
+ * - P3（叁 · 零号叙事觉醒）：金红叙事光翼，高频贴灵魂锚点；打空 4500 血正式击杀。
  */
 export function createBossHiveContract(hooks: HiveHooks): BossContract {
   const config = BOSS_CONFIG_MAP.get('BOSS_HIVE') ?? FALLBACK_HIVE_CONFIG;
+
+  let stageTicksRemaining = 0;
+  let guardEntityIds: EntityId[] = [];
+  let fastForwarded = false;
+  let avatarsResolvedForP2 = false;
+
+  function applyPhaseHp(state: BossRuntimeState, ctx: RuleContext, index: 1 | 2 | 3): void {
+    const phaseHp = PHASE_MAX_HPS[index - 1];
+    state.currentPhaseIndex = index;
+    state.phase = PHASE_IDS[index - 1];
+    state.maxPhases = 3;
+    state.phaseMaxHp = phaseHp;
+    state.phaseHp = phaseHp;
+    state.maxHp = phaseHp;
+    state.hp = phaseHp;
+    const bossEntity = ctx.getEntity(state.entityId);
+    if (bossEntity) {
+      bossEntity.maxHp = phaseHp;
+      bossEntity.hp = phaseHp;
+    }
+  }
+
+  function clearAvatars(state: BossRuntimeState, ctx: RuleContext): void {
+    for (const avatar of state.avatars) {
+      if (avatar.slot !== 'BATTLEFIELD_EDGE') {
+        hooks.removeUiAvatarScam(avatar.avatarEntityId);
+      }
+      const entity = ctx.getEntity(avatar.avatarEntityId);
+      if (entity && entity.lifecycle !== 'DEAD' && entity.lifecycle !== 'ERASED') {
+        entity.lifecycle = 'DEAD';
+        entity.hp = 0;
+      }
+    }
+    state.avatars = [];
+    state.reformDeadlineTick = null;
+  }
+
+  function spawnIntermissionGuards(phaseCleared: 1 | 2, ctx: RuleContext): EntityId[] {
+    const spawnedIds: EntityId[] = [];
+    const groups =
+      phaseCleared === 1
+        ? [
+            { unitId: 'B01', count: 4 },
+            { unitId: 'C03', count: 4 },
+          ]
+        : [
+            { unitId: 'D02', count: 2 },
+            { unitId: 'B01', count: 3 },
+            { unitId: 'C03', count: 5 },
+          ];
+    for (const group of groups) {
+      for (let i = 0; i < group.count; i += 1) {
+        const x = Math.max(800, Math.min(LOGICAL_WIDTH - 800, 1800 + ctx.rng.nextInt(0, 5400)));
+        const y = 3700 + ctx.rng.nextInt(-250, 450);
+        const created = ctx.spawnUnit({
+          unitId: group.unitId,
+          faction: 'ENEMY',
+          pos: { x, y },
+          count: 1,
+        });
+        for (const unit of created) {
+          spawnedIds.push(unit.entityId);
+          const isGateCamper = unit.unitId === 'D02';
+          ctx.emitVisualCue({
+            type: 'ENEMY_RIFT',
+            pos: { x: unit.pos.x, y: unit.pos.y },
+            entityId: unit.entityId,
+            text: isGateCamper ? '⚠ 敌军空降堵门' : undefined,
+            durationTicks: isGateCamper ? 34 : 20,
+          });
+        }
+      }
+    }
+    return spawnedIds;
+  }
+
+  function spawnP2Avatars(state: BossRuntimeState, ctx: RuleContext): void {
+    const windowTicks = config.params.reformWindowTicks ?? 160;
+    const avatarHpBps = config.params.avatarHpBps ?? 2500;
+    const avatarMaxHp = Math.max(100, Math.floor((PHASE_MAX_HPS[1] * avatarHpBps) / BPS_BASE));
+
+    state.reformDeadlineTick = ctx.tick + windowTicks;
+    state.avatars = [];
+    avatarsResolvedForP2 = false;
+
+    const edgeSpawned = ctx.spawnUnit({
+      unitId: 'D01_MINION',
+      faction: 'BOSS',
+      pos: { x: 900, y: Math.floor(LOGICAL_HEIGHT * 0.45) },
+      count: 1,
+      tierOverride: 'AVATAR',
+      layer: 'BATTLEFIELD',
+    });
+
+    for (const edge of edgeSpawned) {
+      edge.maxHp = avatarMaxHp;
+      edge.hp = avatarMaxHp;
+      edge.attack = 0;
+      edge.moveSpeed = 0;
+      edge.collisionRadius = 260;
+      state.avatars.push({
+        avatarEntityId: edge.entityId,
+        slot: 'BATTLEFIELD_EDGE',
+        hp: edge.hp,
+        maxHp: edge.maxHp,
+        destroyed: false,
+      });
+    }
+
+    const uiSlots: readonly UiAnchorSlot[] = ['CARD_SLOT_0', 'HP_BAR_CORNER'];
+    for (const slot of uiSlots) {
+      const uiCreated = ctx.spawnUnit({
+        unitId: 'D01_MINION',
+        faction: 'BOSS',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
+        count: 1,
+        tierOverride: 'AVATAR',
+        layer: 'UI_OVERLAY',
+        uiAnchorSlot: slot,
+      });
+      for (const uiAvatar of uiCreated) {
+        uiAvatar.maxHp = 2;
+        uiAvatar.hp = 2;
+        uiAvatar.attack = 0;
+        uiAvatar.moveSpeed = 0;
+        state.avatars.push({
+          avatarEntityId: uiAvatar.entityId,
+          slot,
+          hp: uiAvatar.hp,
+          maxHp: uiAvatar.maxHp,
+          destroyed: false,
+        });
+        hooks.upsertUiAvatarScam(uiAvatar.entityId, slot, uiAvatar.hp, uiAvatar.maxHp, windowTicks);
+      }
+    }
+
+    ctx.emitVisualCue({
+      type: 'BOSS_CHAPTER_BANNER',
+      text: '8 秒内点爆 3 个隐藏化身重创母巢！',
+      durationTicks: 30,
+    });
+  }
+
+  function activateEngagedPhase(state: BossRuntimeState, ctx: RuleContext): void {
+    const bossEntity = ctx.getEntity(state.entityId);
+    if (!bossEntity) return;
+    ctx.removeStatus(bossEntity.entityId, 'INVINCIBLE');
+
+    if (state.currentPhaseIndex === 2) {
+      // 二阶段破壳解除无坐标态，并释放 3 个隐藏化身
+      state.isUncoordinated = false;
+      ctx.removeStatus(bossEntity.entityId, 'UNCOORDINATED');
+      spawnP2Avatars(state, ctx);
+    } else if (state.currentPhaseIndex === 3) {
+      state.isUncoordinated = false;
+      ctx.removeStatus(bossEntity.entityId, 'UNCOORDINATED');
+      const p3Banner = '《叁 · 零号叙事觉醒》';
+      state.chapterBannerText = p3Banner;
+      ctx.emitVisualCue({
+        type: 'BOSS_CHAPTER_BANNER',
+        text: p3Banner,
+        durationTicks: 30,
+      });
+    }
+  }
+
+  function beginRetreat(state: BossRuntimeState, bossEntityId: EntityId, ctx: RuleContext): void {
+    const cleared = state.currentPhaseIndex === 1 ? 1 : 2;
+    clearAvatars(state, ctx);
+    state.stageState = 'RETREATING';
+    state.phaseHp = 0;
+    state.hp = 0;
+    stageTicksRemaining = RETREAT_TICKS;
+    fastForwarded = false;
+    state.intermissionTicksRemaining = INTERMISSION_TICKS;
+    state.intermissionMaxTicks = INTERMISSION_TICKS;
+    state.nextPhaseTitle = cleared === 1 ? '贰 · 裂壳同步化身' : '叁 · 零号叙事觉醒';
+    state.cutinText = cleared === 1 ? '茧壳破裂！母巢暂退' : '复眼崩裂！零号觉醒';
+    state.cutinSubtitle = `返还 +${RETREAT_ENERGY_REFUND} 能量 · 准备迎接「${state.nextPhaseTitle}」`;
+    state.cutinTicks = 32;
+
+    ctx.applyStatus(bossEntityId, {
+      type: 'INVINCIBLE',
+      sourceEntityId: bossEntityId,
+      expiresTick: -1,
+      value: 1,
+      stacks: 1,
+    });
+
+    hooks.grantPlayerEnergy(RETREAT_ENERGY_REFUND);
+    guardEntityIds = spawnIntermissionGuards(cleared, ctx);
+
+    ctx.emitVisualCue({
+      type: 'COUNTER_BANNER',
+      pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: ENGAGED_Y },
+      entityId: bossEntityId,
+      text:
+        cleared === 1
+          ? '【一阶段击退！母巢茧壳破裂退向穹顶 · 准备迎接同步化身！】'
+          : '【二阶段击退！零号叙事光翼即将觉醒！】',
+      durationTicks: 46,
+    });
+  }
 
   return {
     config,
 
     onEnter(state: BossRuntimeState, narrativeLog: NarrativeLogSummary, ctx: RuleContext): void {
-      state.phase = 'P1';
+      stageTicksRemaining = 0;
+      guardEntityIds = [];
+      fastForwarded = false;
+      avatarsResolvedForP2 = false;
+
+      applyPhaseHp(state, ctx, 1);
+      state.stageState = 'ENGAGED';
       state.isUncoordinated = config.startsUncoordinated;
       state.coordinateProgressBps = 0;
       state.reformDeadlineTick = null;
       state.avatars = [];
+      state.intermissionTicksRemaining = 0;
+      state.intermissionMaxTicks = INTERMISSION_TICKS;
+      state.nextPhaseTitle = '贰 · 裂壳同步化身';
 
       const bossEntity = ctx.getEntity(state.entityId);
       if (bossEntity && state.isUncoordinated) {
@@ -89,7 +314,6 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
         });
       }
 
-      // 叙事层读日志：章节名横幅 + 封禁上次死前/最常用主力
       const targetBan = narrativeLog.lastDeathCard ?? narrativeLog.mostUsedUnit;
       const attempt = Math.max(1, narrativeLog.consecutiveLossesToBoss + 1);
       const banner =
@@ -97,6 +321,9 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
           ? `《第 ${attempt} 次：你又想靠 ${targetBan} 偷鸡了》`
           : `《第 ${attempt} 次：废案母巢已读取你的操作日志》`;
       state.chapterBannerText = banner;
+      state.cutinText = '壹 · 生物茧壳';
+      state.cutinSubtitle = '无坐标态 · 先派 E02 调频雷达照射赋予坐标';
+      state.cutinTicks = 36;
 
       if (targetBan !== null && !state.bannedUnitIds.includes(targetBan)) {
         state.bannedUnitIds.push(targetBan);
@@ -106,10 +333,9 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
       ctx.emitVisualCue({
         type: 'BOSS_CHAPTER_BANNER',
         text: banner,
-        durationTicks: 100,
+        durationTicks: 30,
       });
 
-      // P1：召唤 4 名护卫（使用 D01_MINION 高血量覆写模拟十倍体型护卫）
       const guardianCount = config.params.guardianCount ?? 4;
       const anchorPos = bossEntity ? bossEntity.pos : { x: Math.floor(LOGICAL_WIDTH / 2), y: 2600 };
       const offsets = [-1600, -550, 550, 1600];
@@ -133,7 +359,6 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
         }
       }
 
-      // 开局立刻给基地挂 1 个灵魂锚点（可被玩家在结算时感知）
       const anchorDuration = config.params.soulAnchorDurationTicks ?? 200;
       hooks.registerSoulAnchor({
         targetEntityId: 'PLAYER_BASE',
@@ -144,20 +369,102 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
       });
     },
 
+    onDamageIntercept(state: BossRuntimeState, event: DamageEvent, ctx: RuleContext): void {
+      if (event.cancelled || event.convertedToHeal) return;
+      if (state.stageState !== 'ENGAGED') {
+        event.cancelled = true;
+        event.cancelReason = 'BOSS_OFF_FIELD';
+        return;
+      }
+      if (event.flags.has('REDLINE')) return;
+
+      const bossEntity = ctx.getEntity(state.entityId);
+      if (!bossEntity) return;
+
+      if (bossEntity.hp - event.amount <= 0 && state.currentPhaseIndex < state.maxPhases) {
+        event.amount = Math.max(0, bossEntity.hp - 1);
+        beginRetreat(state, bossEntity.entityId, ctx);
+      }
+    },
+
     onTick(state: BossRuntimeState, ctx: RuleContext): void {
       const bossEntity = ctx.getEntity(state.entityId);
       if (!bossEntity) return;
 
-      // 同步无坐标状态标记
+      if (state.stageState === 'RETREATING') {
+        bossEntity.pos.y = Math.max(DOME_Y, bossEntity.pos.y - 75);
+        stageTicksRemaining -= 1;
+        if (stageTicksRemaining <= 0) {
+          state.stageState = 'INTERMISSION';
+          state.intermissionTicksRemaining = INTERMISSION_TICKS;
+          state.intermissionMaxTicks = INTERMISSION_TICKS;
+        }
+        return;
+      }
+
+      if (state.stageState === 'INTERMISSION') {
+        state.intermissionTicksRemaining = Math.max(0, state.intermissionTicksRemaining - 1);
+        if (!fastForwarded && guardEntityIds.length > 0 && state.intermissionTicksRemaining > INTERMISSION_FAST_TICKS) {
+          const anyAlive = guardEntityIds.some((id) => {
+            const g = ctx.getEntity(id);
+            return g !== null && g.lifecycle !== 'DEAD' && g.lifecycle !== 'ERASED';
+          });
+          if (!anyAlive) {
+            fastForwarded = true;
+            state.intermissionTicksRemaining = INTERMISSION_FAST_TICKS;
+            ctx.emitVisualCue({
+              type: 'TEXT_POP',
+              pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: ENGAGED_Y },
+              text: '护卫已清空！Boss 即将提前返场！',
+              durationTicks: 32,
+            });
+          }
+        }
+        if (state.intermissionTicksRemaining <= 0) {
+          const nextIdx: 2 | 3 = state.currentPhaseIndex === 1 ? 2 : 3;
+          applyPhaseHp(state, ctx, nextIdx);
+          bossEntity.pos.x = Math.floor(LOGICAL_WIDTH / 2);
+          bossEntity.pos.y = DOME_Y;
+          state.stageState = 'RETURNING';
+          stageTicksRemaining = RETURN_TICKS;
+          state.cutinText = nextIdx === 2 ? '贰 · 裂壳同步化身' : '叁 · 零号叙事觉醒';
+          state.cutinSubtitle = nextIdx === 2 ? '8 秒内点爆 3 个隐藏化身！' : '终局返场 · 高频灵魂锚点启动';
+          state.cutinTicks = 36;
+          ctx.emitVisualCue({
+            type: 'ENEMY_RIFT',
+            pos: { x: bossEntity.pos.x, y: ENGAGED_Y },
+            entityId: bossEntity.entityId,
+            durationTicks: 28,
+          });
+        }
+        return;
+      }
+
+      if (state.stageState === 'RETURNING') {
+        bossEntity.pos.y = Math.min(ENGAGED_Y, bossEntity.pos.y + 75);
+        stageTicksRemaining -= 1;
+        if (stageTicksRemaining <= 0) {
+          bossEntity.pos.y = ENGAGED_Y;
+          state.stageState = 'ENGAGED';
+          activateEngagedPhase(state, ctx);
+        }
+        return;
+      }
+
+      // ENGAGED 状态：同步无坐标标记与当前阶段血量
       if (state.isUncoordinated && !ctx.hasStatus(bossEntity, 'UNCOORDINATED')) {
         state.isUncoordinated = false;
       }
+      state.phaseHp = bossEntity.hp;
+      state.hp = bossEntity.hp;
 
       // P1 / P3 周期给存活玩家单位贴灵魂锚点
+      const anchorInterval =
+        state.currentPhaseIndex === 3 ? P3_ANCHOR_INTERVAL_TICKS : ANCHOR_INTERVAL_TICKS;
       if (
-        (state.phase === 'P1' || state.phase === 'P3') &&
+        (state.currentPhaseIndex === 1 || state.currentPhaseIndex === 3) &&
         ctx.tick > 0 &&
-        ctx.tick % ANCHOR_INTERVAL_TICKS === 0
+        ctx.tick % anchorInterval === 0
       ) {
         const playerUnits = ctx.getAliveEntities('PLAYER').filter((u) => u.layer === 'BATTLEFIELD');
         if (playerUnits.length > 0) {
@@ -187,16 +494,15 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
         }
       }
 
-      // P2 8 秒化身重组窗口监控
-      if (state.phase === 'P2') {
+      // P2 同步化身窗口监控
+      if (state.currentPhaseIndex === 2 && !avatarsResolvedForP2 && state.avatars.length > 0) {
         let allDestroyed = true;
         for (const avatar of state.avatars) {
           const entity = ctx.getEntity(avatar.avatarEntityId);
           if (!entity || entity.lifecycle === 'DEAD' || entity.lifecycle === 'ERASED' || entity.hp <= 0) {
             if (!avatar.destroyed) {
-              const updated = { ...avatar, hp: 0, destroyed: true };
               const idx = state.avatars.indexOf(avatar);
-              if (idx >= 0) state.avatars[idx] = updated;
+              if (idx >= 0) state.avatars[idx] = { ...avatar, hp: 0, destroyed: true };
               if (avatar.slot !== 'BATTLEFIELD_EDGE') {
                 hooks.removeUiAvatarScam(avatar.avatarEntityId);
               }
@@ -220,147 +526,51 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
           }
         }
 
-        if (allDestroyed && state.avatars.length > 0) {
-          // 全部化身在窗口期内被点爆：彻底击杀母巢
-          ctx.removeStatus(bossEntity.entityId, 'INVINCIBLE');
-          bossEntity.hp = 0;
-          bossEntity.lifecycle = 'DEAD';
-          state.hp = 0;
-          state.reformDeadlineTick = null;
+        if (allDestroyed) {
+          avatarsResolvedForP2 = true;
+          clearAvatars(state, ctx);
+          const chunk = Math.floor(state.phaseMaxHp / 2);
+          bossEntity.hp = Math.max(1, bossEntity.hp - chunk);
+          state.phaseHp = bossEntity.hp;
+          state.hp = bossEntity.hp;
           ctx.emitVisualCue({
-            type: 'TEXT_POP',
+            type: 'COUNTER_BANNER',
             pos: { x: bossEntity.pos.x, y: bossEntity.pos.y },
-            text: '化身全破！母巢崩溃！',
-            durationTicks: 40,
+            entityId: bossEntity.entityId,
+            text: '【化身全破！母巢核心重创！】',
+            durationTicks: 44,
           });
-          hooks.onHiveFullyDefeated(bossEntity.entityId);
           return;
         }
 
-        // 重组窗口超时：满血复活并免疫本窗口期内玩家拥有的全部系统，转入 P3
         if (state.reformDeadlineTick !== null && ctx.tick >= state.reformDeadlineTick) {
-          for (const avatar of state.avatars) {
-            if (!avatar.destroyed) {
-              if (avatar.slot !== 'BATTLEFIELD_EDGE') {
-                hooks.removeUiAvatarScam(avatar.avatarEntityId);
-              }
-              const avatarEntity = ctx.getEntity(avatar.avatarEntityId);
-              if (avatarEntity) {
-                avatarEntity.lifecycle = 'DEAD';
-                avatarEntity.hp = 0;
-              }
-            }
-          }
-          state.avatars = [];
-          state.reformDeadlineTick = null;
-          state.phase = 'P3';
-
-          ctx.removeStatus(bossEntity.entityId, 'INVINCIBLE');
-          bossEntity.hp = bossEntity.maxHp;
-          state.hp = bossEntity.maxHp;
-
+          avatarsResolvedForP2 = true;
+          clearAvatars(state, ctx);
           for (const sysId of hooks.getOwnedSystemIds()) {
             if (!state.immuneSystemIds.includes(sysId)) {
               state.immuneSystemIds.push(sysId);
             }
           }
-
-          const p3Banner = '《零号背刺：母巢重组完成，已免疫你的系统》';
-          state.chapterBannerText = p3Banner;
           ctx.emitVisualCue({
             type: 'BOSS_CHAPTER_BANNER',
-            text: p3Banner,
-            durationTicks: 90,
+            text: '化身重组完成！母巢已免疫当前系统',
+            durationTicks: 30,
           });
         }
       }
     },
 
     onBeforeDefeat(state: BossRuntimeState, ctx: RuleContext): boolean {
-      // 仅首次倒下（P1）进入 P2 分散化身重组窗口
-      if (state.phase !== 'P1') return false;
-
-      const bossEntity = ctx.getEntity(state.entityId);
-      if (!bossEntity) return false;
-
-      const windowTicks = config.params.reformWindowTicks ?? 160;
-      const avatarHpBps = config.params.avatarHpBps ?? 2500;
-      const avatarMaxHp = Math.max(100, Math.floor((bossEntity.maxHp * avatarHpBps) / BPS_BASE));
-
-      state.phase = 'P2';
-      state.reformDeadlineTick = ctx.tick + windowTicks;
-      bossEntity.hp = 1;
-      state.hp = 1;
-
-      ctx.applyStatus(bossEntity.entityId, {
-        type: 'INVINCIBLE',
-        sourceEntityId: bossEntity.entityId,
-        expiresTick: ctx.tick + windowTicks + 20,
-        value: 1,
-        stacks: 1,
-      });
-
-      // 生成 3 个隐藏化身：1 个战场边缘 + 2 个 UI 角落槽位
-      const edgeSpawned = ctx.spawnUnit({
-        unitId: 'D01_MINION',
-        faction: 'BOSS',
-        pos: { x: 900, y: Math.floor(LOGICAL_HEIGHT * 0.45) },
-        count: 1,
-        tierOverride: 'AVATAR',
-        layer: 'BATTLEFIELD',
-      });
-
-      const uiSlots: readonly UiAnchorSlot[] = ['CARD_SLOT_0', 'HP_BAR_CORNER'];
-      state.avatars = [];
-
-      for (const edge of edgeSpawned) {
-        edge.maxHp = avatarMaxHp;
-        edge.hp = avatarMaxHp;
-        edge.attack = 0;
-        edge.moveSpeed = 0;
-        edge.collisionRadius = 260;
-        state.avatars.push({
-          avatarEntityId: edge.entityId,
-          slot: 'BATTLEFIELD_EDGE',
-          hp: edge.hp,
-          maxHp: edge.maxHp,
-          destroyed: false,
-        });
+      // 若仍非最终阶段（理论上由 onDamageIntercept 先锁血拦截，此处作双重保底）
+      if (state.currentPhaseIndex < state.maxPhases) {
+        const bossEntity = ctx.getEntity(state.entityId);
+        if (!bossEntity) return false;
+        bossEntity.hp = 1;
+        beginRetreat(state, bossEntity.entityId, ctx);
+        return true;
       }
-
-      for (const slot of uiSlots) {
-        const uiCreated = ctx.spawnUnit({
-          unitId: 'D01_MINION',
-          faction: 'BOSS',
-          pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
-          count: 1,
-          tierOverride: 'AVATAR',
-          layer: 'UI_OVERLAY',
-          uiAnchorSlot: slot,
-        });
-        for (const uiAvatar of uiCreated) {
-          uiAvatar.maxHp = 2; // UI 化身点 2 下必爆
-          uiAvatar.hp = 2;
-          uiAvatar.attack = 0;
-          uiAvatar.moveSpeed = 0;
-          state.avatars.push({
-            avatarEntityId: uiAvatar.entityId,
-            slot,
-            hp: uiAvatar.hp,
-            maxHp: uiAvatar.maxHp,
-            destroyed: false,
-          });
-          hooks.upsertUiAvatarScam(uiAvatar.entityId, slot, uiAvatar.hp, uiAvatar.maxHp, windowTicks);
-        }
-      }
-
-      ctx.emitVisualCue({
-        type: 'BOSS_CHAPTER_BANNER',
-        text: '8 秒内点爆 3 个隐藏化身（含 UI 角落）！',
-        durationTicks: 80,
-      });
-
-      return true;
+      clearAvatars(state, ctx);
+      return false;
     },
 
     onPlayerCommand(state: BossRuntimeState, cmd: PlayerCommand, ctx: RuleContext): boolean {
@@ -373,7 +583,6 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
         return false;
       }
 
-      // 每次点击造成至少半血伤害（UI 化身 2 次必爆，战场边缘化身也允许手点加速破除）
       const clickDamage =
         avatar.slot === 'BATTLEFIELD_EDGE' ? Math.ceil(entity.maxHp / 2) : 1;
       entity.hp = Math.max(0, entity.hp - clickDamage);

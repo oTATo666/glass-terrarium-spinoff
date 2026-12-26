@@ -12,7 +12,8 @@ import {
   PROSPERITY_MAX,
   TICK_RATE,
 } from '@/types';
-import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C, createPixelIconCanvas } from './pixelCanvas';
+import { drawBossCutinPortrait, createCharacterPortraitCanvas } from '../art';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export interface PortraitHudOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
@@ -96,9 +97,24 @@ function createSidePanel(kind: 'enemy' | 'player'): SidePanelRefs {
 
   const root = createEl(
     'div',
-    `position:relative;flex:1;min-width:0;box-sizing:border-box;padding:5px 6px 5px;background:${C.bgMid};border:2px solid ${accent};box-shadow:2px 2px 0 ${C.bgDeep};pointer-events:none;`,
+    `position:relative;flex:1;min-width:0;box-sizing:border-box;padding:5px 7px 5px;background:linear-gradient(180deg,rgba(28,22,56,0.92) 0%,rgba(14,11,30,0.94) 100%);backdrop-filter:blur(6px);border:1.5px solid ${accent};box-shadow:inset 0 0 0 1px rgba(255,209,102,0.28),0 2px 10px rgba(0,0,0,0.55);pointer-events:none;`,
   );
   root.className = isEnemy ? 'hud-side hud-side--enemy' : 'hud-side hud-side--player';
+
+  // 四角精致炼金铆钉
+  for (const corner of [
+    'left:-2px;top:-2px;',
+    'right:-2px;top:-2px;',
+    'left:-2px;bottom:-2px;',
+    'right:-2px;bottom:-2px;',
+  ]) {
+    root.append(
+      createEl(
+        'span',
+        `position:absolute;${corner}width:4px;height:4px;background:${C.gold};transform:rotate(45deg);pointer-events:none;`,
+      ),
+    );
+  }
 
   // 第一行：阵营名 + 血量数值
   const titleRow = createEl('div', 'display:flex;align-items:center;gap:4px;line-height:1.2;');
@@ -252,11 +268,19 @@ export class PortraitHud {
   private readonly countdownEl: HTMLSpanElement;
   private readonly bossPanelEl: HTMLDivElement;
   private readonly bossNameEl: HTMLDivElement;
-  private readonly bossHpFillEl: HTMLDivElement;
+  private readonly bossStageBadgeEl: HTMLSpanElement;
+  private readonly bossSegments: readonly HTMLDivElement[];
   private readonly bossHpTextEl: HTMLDivElement;
+  private readonly bossIntermissionWrapEl: HTMLDivElement;
+  private readonly bossIntermissionFillEl: HTMLDivElement;
+  private readonly bossIntermissionTextEl: HTMLDivElement;
   private readonly chapterBannerEl: HTMLDivElement;
   private readonly redlineBarEl: HTMLDivElement;
   private readonly counterBannerEl: HTMLDivElement;
+  private readonly cutinOverlayEl: HTMLDivElement;
+  private readonly cutinPortraitCanvas: HTMLCanvasElement;
+  private readonly cutinTitleEl: HTMLDivElement;
+  private readonly cutinSubtitleEl: HTMLDivElement;
   private readonly speedBtn: HTMLButtonElement;
   private readonly modeButtons = new Map<string, HTMLButtonElement>();
   private readonly briefingEl: HTMLDivElement;
@@ -335,46 +359,105 @@ export class PortraitHud {
     centerInfo.append(this.phaseEl, this.countdownEl);
     this.element.append(centerInfo);
 
-    // 绯红故障风格 Boss 血条（位于独立假系统公告带下方，绝不被公告或章节横幅遮挡）
+    // 暗调琉璃 3 段 Boss 血条面板（P1 | P2 | P3 + 幕间返场倒计时条）
     this.bossPanelEl = createEl(
       'div',
-      `position:absolute;left:6%;right:6%;top:174px;display:none;box-sizing:border-box;padding:5px 8px;background:${C.bgMid};border:2px solid ${C.crimson};box-shadow:3px 3px 0 ${C.bgDeep};z-index:10;`,
+      `position:absolute;left:5%;right:5%;top:174px;display:none;box-sizing:border-box;padding:6px 8px;background:linear-gradient(180deg,rgba(32,16,44,0.94) 0%,rgba(14,8,26,0.95) 100%);backdrop-filter:blur(6px);border:1.5px solid ${C.crimson};box-shadow:inset 0 0 0 1px rgba(255,209,102,0.34),0 4px 16px rgba(0,0,0,0.68);z-index:10;`,
     );
+    const bossTopRow = createEl('div', 'display:flex;align-items:center;justify-content:space-between;gap:6px;');
     this.bossNameEl = createEl(
       'div',
-      `font-size:11px;font-weight:700;color:#ffd0d8;letter-spacing:0.5px;text-shadow:1px 0 ${C.cyan},-1px 0 ${C.crimson};`,
+      `font-size:11px;font-weight:700;color:#ffe4ea;letter-spacing:0.5px;text-shadow:1px 0 ${C.cyan},-1px 0 ${C.crimson};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`,
       '',
     );
-    const bossHpTrack = createEl(
-      'div',
-      `margin-top:4px;height:10px;box-sizing:border-box;background:${C.bgDeep};border:1px solid ${C.crimson};overflow:hidden;`,
+    this.bossStageBadgeEl = createEl(
+      'span',
+      `flex:none;padding:1px 5px;background:${C.bgDeep};border:1px solid ${C.gold};color:${C.gold};font-size:9px;font-weight:700;white-space:nowrap;`,
+      'P1/3',
     );
-    this.bossHpFillEl = createEl(
-      'div',
-      `height:100%;width:0%;background:repeating-linear-gradient(90deg,rgba(0,0,0,0) 0 6px,rgba(0,0,0,0.25) 6px 8px),linear-gradient(90deg,${C.crimson},#ff7a3d);transition:width 0.12s linear;`,
-    );
-    bossHpTrack.append(this.bossHpFillEl);
+    bossTopRow.append(this.bossNameEl, this.bossStageBadgeEl);
+
+    const segRow = createEl('div', 'margin-top:4px;display:flex;gap:3px;height:10px;');
+    const bossSegments: HTMLDivElement[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const track = createEl(
+        'div',
+        `flex:1;height:100%;box-sizing:border-box;background:${C.bgDeep};border:1px solid rgba(255,46,85,0.65);overflow:hidden;`,
+      );
+      const fill = createEl(
+        'div',
+        `height:100%;width:100%;background:linear-gradient(90deg,${C.crimson},#ff7a3d,${C.gold});transition:width 0.1s linear;`,
+      );
+      fill.className = 'alchemy-shimmer';
+      track.append(fill);
+      segRow.append(track);
+      bossSegments.push(fill);
+    }
+    this.bossSegments = bossSegments;
+
     this.bossHpTextEl = createEl(
       'div',
-      `margin-top:2px;font-size:9px;color:#ffb3c1;text-align:right;font-variant-numeric:tabular-nums;`,
+      `margin-top:2px;font-size:9px;color:#ffd0d8;text-align:right;font-variant-numeric:tabular-nums;`,
       '',
     );
-    this.bossPanelEl.append(this.bossNameEl, bossHpTrack, this.bossHpTextEl);
+
+    this.bossIntermissionWrapEl = createEl('div', 'margin-top:4px;display:none;');
+    this.bossIntermissionTextEl = createEl(
+      'div',
+      `font-size:9px;color:${C.gold};font-weight:700;text-align:center;`,
+      '',
+    );
+    const interTrack = createEl(
+      'div',
+      `margin-top:2px;height:5px;background:${C.bgDeep};border:1px solid ${C.gold};overflow:hidden;`,
+    );
+    this.bossIntermissionFillEl = createEl(
+      'div',
+      `height:100%;width:100%;background:linear-gradient(90deg,${C.cyan},${C.gold});transition:width 0.08s linear;`,
+    );
+    interTrack.append(this.bossIntermissionFillEl);
+    this.bossIntermissionWrapEl.append(this.bossIntermissionTextEl, interTrack);
+
+    this.bossPanelEl.append(bossTopRow, segRow, this.bossHpTextEl, this.bossIntermissionWrapEl);
     this.element.append(this.bossPanelEl);
 
-    // 章节名横幅（紧贴 Boss 血条正下方，严禁遮挡 Boss 名称与 HP）
+    // 章节名横幅（紧贴 3 段 Boss 血条面板正下方，绝不压盖）
     this.chapterBannerEl = createEl(
       'div',
-      `position:absolute;left:50%;top:234px;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:4px 8px;background:${C.bgMid};border:2px solid ${C.gold};box-shadow:2px 2px 0 ${C.bgDeep};color:${C.gold};font-size:11px;font-weight:700;text-align:center;letter-spacing:0.6px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};z-index:9;`,
+      `position:absolute;left:50%;top:252px;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:4px 8px;background:rgba(21,16,42,0.94);border:1.5px solid ${C.gold};box-shadow:0 2px 10px rgba(0,0,0,0.65);color:${C.gold};font-size:11px;font-weight:700;text-align:center;letter-spacing:0.6px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};z-index:9;`,
     );
     this.element.append(this.chapterBannerEl);
 
     // 即死红线预警条
     this.redlineBarEl = createEl(
       'div',
-      `position:absolute;left:50%;top:268px;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:5px 10px;background:#3a0a16;border:2px solid ${C.crimson};box-shadow:2px 2px 0 ${C.bgDeep};color:#ffe8ec;font-size:10px;font-weight:700;text-align:center;letter-spacing:0.5px;z-index:12;`,
+      `position:absolute;left:50%;top:286px;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:5px 10px;background:rgba(74,10,26,0.94);border:1.5px solid ${C.crimson};box-shadow:0 2px 12px rgba(255,46,85,0.45);color:#ffe8ec;font-size:10px;font-weight:700;text-align:center;letter-spacing:0.5px;z-index:12;`,
     );
     this.element.append(this.redlineBarEl);
+
+    // Boss 进场 / 撤退 / 进化破屏 Cut-in 横幅（z-index 58）
+    this.cutinOverlayEl = createEl(
+      'div',
+      `position:absolute;left:0;right:0;top:34%;transform:translateY(-50%);display:none;align-items:center;gap:10px;padding:8px 14px;box-sizing:border-box;background:linear-gradient(90deg,rgba(9,6,18,0.96) 0%,rgba(66,12,34,0.94) 55%,rgba(9,6,18,0.92) 100%);border-top:2px solid ${C.gold};border-bottom:2px solid ${C.crimson};box-shadow:0 0 24px rgba(255,46,85,0.45);pointer-events:none;z-index:58;`,
+    );
+    this.cutinPortraitCanvas = document.createElement('canvas');
+    this.cutinPortraitCanvas.width = 136;
+    this.cutinPortraitCanvas.height = 136;
+    this.cutinPortraitCanvas.style.cssText = `width:68px;height:68px;flex:none;border:2px solid ${C.gold};box-shadow:0 0 12px rgba(255,46,85,0.5);background:${C.bgDeep};`;
+    const cutinTextCol = createEl('div', 'flex:1;min-width:0;');
+    this.cutinTitleEl = createEl(
+      'div',
+      `font-size:17px;font-weight:700;color:${C.gold};letter-spacing:1.2px;text-shadow:2px 0 ${C.crimson},-1px 0 ${C.cyan};`,
+      '',
+    );
+    this.cutinSubtitleEl = createEl(
+      'div',
+      `margin-top:4px;font-size:10px;color:#ffd0d8;font-weight:700;letter-spacing:0.4px;`,
+      '',
+    );
+    cutinTextCol.append(this.cutinTitleEl, this.cutinSubtitleEl);
+    this.cutinOverlayEl.append(this.cutinPortraitCanvas, cutinTextCol);
+    this.element.append(this.cutinOverlayEl);
 
     // 中央概念反制大字横幅（z-index 60，高于假广告弹窗，确保反制高光绝不被遮挡）
     this.counterBannerEl = createEl(
@@ -499,7 +582,8 @@ export class PortraitHud {
             'div',
             `display:flex;align-items:center;gap:4px;padding:3px 6px;background:${entry.isBoss ? '#2c0f2e' : C.bgMid};border:1px solid ${entry.isBoss ? C.purple : C.crimson};font-size:10px;color:${entry.isBoss ? C.gold : C.text};font-weight:700;`,
           );
-          const icon = createPixelIconCanvas(entry.spriteId, 2);
+          const icon = createCharacterPortraitCanvas(entry.spriteId, 28, hud.tick);
+          icon.style.border = `1px solid ${entry.isBoss ? C.purple : C.goldDim}`;
           const label = createEl('span', '', `${entry.name} ×${entry.count}`);
           chip.append(icon, label);
           nodes.push(chip);
@@ -512,11 +596,78 @@ export class PortraitHud {
 
     if (hud.bossName !== null) {
       this.bossPanelEl.style.display = 'block';
+      const phaseIdx = hud.bossPhaseIndex ?? 1;
+      const maxPhases = Math.max(1, hud.bossMaxPhases ?? 3);
+      const phaseHp = hud.bossDisplayedHp;
+      const phaseMaxHp = hud.bossMaxHp > 0 ? hud.bossMaxHp : 1;
+      const stageState = hud.bossStageState ?? 'ENGAGED';
+
       setText(this.bossNameEl, hud.bossName);
-      setText(this.bossHpTextEl, `${hud.bossDisplayedHp}/${hud.bossMaxHp}`);
-      setWidthPercent(this.bossHpFillEl, ratioPercent(hud.bossDisplayedHp, hud.bossMaxHp));
+      setText(
+        this.bossStageBadgeEl,
+        stageState === 'INTERMISSION'
+          ? '幕间休整'
+          : stageState === 'RETREATING'
+            ? '撤退中'
+            : stageState === 'RETURNING'
+              ? '进化返场!'
+              : `P${phaseIdx}/${maxPhases}`,
+      );
+
+      for (let i = 0; i < this.bossSegments.length; i += 1) {
+        const segNum = i + 1;
+        if (segNum < phaseIdx) {
+          setWidthPercent(this.bossSegments[i], 0);
+        } else if (segNum === phaseIdx) {
+          setWidthPercent(
+            this.bossSegments[i],
+            stageState === 'INTERMISSION' || stageState === 'RETREATING'
+              ? 0
+              : ratioPercent(phaseHp, phaseMaxHp),
+          );
+        } else {
+          setWidthPercent(this.bossSegments[i], 100);
+        }
+      }
+
+      setText(
+        this.bossHpTextEl,
+        stageState === 'INTERMISSION'
+          ? `下一阶段：${hud.bossNextPhaseTitle ?? ''}`
+          : `P${phaseIdx} HP ${phaseHp}/${hud.bossMaxHp}`,
+      );
+
+      if (stageState === 'INTERMISSION' && (hud.bossIntermissionTicksRemaining ?? 0) > 0) {
+        const rem = hud.bossIntermissionTicksRemaining ?? 0;
+        const maxT = Math.max(1, hud.bossIntermissionMaxTicks ?? 160);
+        const sec = Math.max(0, Math.ceil(rem / TICK_RATE));
+        this.bossIntermissionWrapEl.style.display = 'block';
+        setText(
+          this.bossIntermissionTextEl,
+          `穹顶幕间休整 · ${hud.bossNextPhaseTitle ?? '进化返场'} 倒计时 ${sec}s`,
+        );
+        setWidthPercent(this.bossIntermissionFillEl, ratioPercent(rem, maxT));
+      } else {
+        this.bossIntermissionWrapEl.style.display = 'none';
+      }
     } else {
       this.bossPanelEl.style.display = 'none';
+    }
+
+    // 破屏 Cut-in 横幅
+    const cutinText = hud.bossCutinText ?? null;
+    if (cutinText !== null && hud.bossId) {
+      this.cutinOverlayEl.style.display = 'flex';
+      setText(this.cutinTitleEl, cutinText);
+      setText(this.cutinSubtitleEl, hud.bossCutinSubtitle ?? '');
+      drawBossCutinPortrait(
+        this.cutinPortraitCanvas,
+        hud.bossId,
+        hud.bossPhaseIndex ?? 1,
+        hud.tick,
+      );
+    } else {
+      this.cutinOverlayEl.style.display = 'none';
     }
 
     if (hud.bossChapterBanner !== null) {

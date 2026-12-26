@@ -55,7 +55,7 @@ export class SettlementModal {
 
     const panel = createEl(
       'div',
-      `width:88%;max-height:84%;overflow:auto;box-sizing:border-box;padding:14px 12px 12px;border-radius:0;background:repeating-linear-gradient(0deg,${C.bgMid} 0 10px,${C.bgOuter} 10px 12px);border:2px solid ${C.cyan};box-shadow:4px 4px 0 ${C.bgDeep};`,
+      `width:88%;max-height:84%;overflow:auto;box-sizing:border-box;padding:14px 12px 12px;border-radius:4px;background:linear-gradient(180deg,rgba(26,20,52,0.96) 0%,rgba(11,9,24,0.97) 100%);backdrop-filter:blur(10px);border:1.5px solid ${C.gold};box-shadow:inset 0 0 0 1px rgba(98,230,216,0.36),0 12px 40px rgba(0,0,0,0.85);`,
     );
     this.titleEl = createEl(
       'div',

@@ -13,6 +13,9 @@ import type { PlayerCommand } from './scam';
 
 export type BossTier = 'SURFACE' | 'CROSS_TIMELINE';
 
+/** Boss 三阶段「交战 → 撤退 → 幕间休整 → 进化返场」状态机 */
+export type BossStageState = 'ENGAGED' | 'RETREATING' | 'INTERMISSION' | 'RETURNING';
+
 /** 灵魂锚点（扣押读档权/劫持复活坐标） */
 export interface SoulAnchorState {
   readonly anchorId: number;
@@ -113,6 +116,18 @@ export interface BossRuntimeState {
   chapterBannerText: string | null;
   pendingRedlineTick: number | null;
   pendingRedlineReason: string | null;
+  /** 三阶段撤退/幕间/返场状态机 */
+  stageState: BossStageState;
+  currentPhaseIndex: 1 | 2 | 3;
+  maxPhases: number;
+  phaseHp: number;
+  phaseMaxHp: number;
+  intermissionTicksRemaining: number;
+  intermissionMaxTicks?: number;
+  nextPhaseTitle: string;
+  cutinText: string | null;
+  cutinSubtitle?: string | null;
+  cutinTicks: number;
   /** Lv.9999 伪神：必成加护（概率事件强制 100% 成功） */
   guaranteedProcActive?: boolean;
   /** Lv.9999 伪神：位阶压制伤害上限（常规攻击强制钳制为 1） */

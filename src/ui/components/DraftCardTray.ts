@@ -1,6 +1,15 @@
 import type { CardOption, HudViewModel, PlayerCommand, UiAnchorSlot } from '@/types';
 import { REFRESH_DRAFT_ENERGY_COST } from '@/types';
-import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C, createPixelIconCanvas } from './pixelCanvas';
+import { createCharacterPortraitCanvas } from '../art';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
+
+const SERIES_FRAME_COLORS: Readonly<Record<string, { border: string; glow: string; bg: string }>> = {
+  A: { border: '#62e6d8', glow: 'rgba(98,230,216,0.28)', bg: 'linear-gradient(165deg,#182c42 0%,#0e1428 100%)' },
+  B: { border: '#a78bfa', glow: 'rgba(167,139,250,0.32)', bg: 'linear-gradient(165deg,#2a1945 0%,#120d26 100%)' },
+  C: { border: '#4be8a8', glow: 'rgba(75,232,168,0.28)', bg: 'linear-gradient(165deg,#12342c 0%,#0b1720 100%)' },
+  D: { border: '#ff8a4c', glow: 'rgba(255,138,76,0.32)', bg: 'linear-gradient(165deg,#3f1f1c 0%,#190e1c 100%)' },
+  E: { border: '#ffd166', glow: 'rgba(255,209,102,0.34)', bg: 'linear-gradient(165deg,#3b2e16 0%,#161124 100%)' },
+};
 
 export interface DraftCardTrayOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
@@ -173,45 +182,48 @@ export class DraftCardTray {
   }
 
   private createCardNode(card: CardOption): CardNode {
+    const series = card.unitId ? card.unitId.charAt(0) : 'E';
+    const theme = SERIES_FRAME_COLORS[series] ?? SERIES_FRAME_COLORS.E;
     const root = createEl(
       'div',
-      `position:absolute;left:50%;top:78%;width:28%;min-height:104px;transform:translate(-50%,-50%);box-sizing:border-box;padding:6px 6px 5px;border-radius:0;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};color:${C.text};pointer-events:auto;cursor:pointer;overflow:hidden;transition:left 0.16s linear,top 0.16s linear,border-color 0.12s linear,opacity 0.12s linear;z-index:4;font-family:inherit;`,
+      `position:absolute;left:50%;top:78%;width:29%;min-height:116px;transform:translate(-50%,-50%);box-sizing:border-box;padding:5px 5px 5px;border-radius:4px;background:${theme.bg};border:2px solid ${theme.border};box-shadow:inset 0 0 0 1px rgba(255,209,102,0.32),0 0 12px ${theme.glow},2px 3px 0 ${C.bgDeep};color:${C.text};pointer-events:auto;cursor:pointer;overflow:hidden;transition:left 0.16s linear,top 0.16s linear,border-color 0.12s linear,opacity 0.12s linear;z-index:4;font-family:inherit;`,
     );
     root.className = 'draft-card';
 
-    const topRow = createEl('div', 'display:flex;align-items:flex-start;gap:4px;');
+    // 顶部：角色半身精绘特写 + 发光宝石能量费用角标
+    const portraitRow = createEl('div', 'position:relative;display:flex;justify-content:center;');
     const iconWrap = createEl(
       'div',
-      `width:32px;height:32px;flex:none;box-sizing:border-box;background:${C.bgOuter};border:1px solid ${C.cyanDim};display:flex;align-items:center;justify-content:center;overflow:hidden;`,
+      `width:100%;height:50px;box-sizing:border-box;background:${C.bgDeep};border:1px solid ${theme.border};border-radius:3px;display:flex;align-items:center;justify-content:center;overflow:hidden;`,
     );
-    const iconCanvas = createPixelIconCanvas(card.spriteId ?? card.unitId ?? '', 2);
-    iconWrap.append(iconCanvas);
+    const portrait = createCharacterPortraitCanvas(card.spriteId ?? card.unitId ?? '', 46);
+    iconWrap.append(portrait);
+
+    const costBadgeEl = createEl(
+      'span',
+      `position:absolute;right:2px;top:2px;min-width:20px;padding:1px 4px;box-sizing:border-box;border-radius:10px;background:radial-gradient(circle at 30% 30%,#fff4c2 0%,${C.gold} 55%,#c47d14 100%);border:1.5px solid #090612;color:#120d22;font-size:10px;font-weight:700;line-height:1.15;text-align:center;box-shadow:0 0 8px rgba(255,209,102,0.65);font-variant-numeric:tabular-nums;`,
+      '',
+    );
+    portraitRow.append(iconWrap, costBadgeEl);
 
     const titleEl = createEl(
       'div',
-      `flex:1;min-width:0;font-size:11px;font-weight:700;line-height:1.25;color:${C.cyan};word-break:break-all;text-shadow:1px 1px 0 ${C.bgDeep};`,
+      `margin-top:4px;font-size:10px;font-weight:700;line-height:1.2;color:${C.text};text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:1px 1px 0 ${C.bgDeep};`,
       card.title,
     );
-    const costBadgeEl = createEl(
-      'span',
-      `flex:none;min-width:18px;padding:1px 4px;box-sizing:border-box;background:${C.gold};border:1px solid ${C.bgDeep};color:${C.bgDeep};font-size:10px;font-weight:700;line-height:1.2;text-align:center;box-shadow:1px 1px 0 ${C.bgDeep};font-variant-numeric:tabular-nums;`,
-      '',
-    );
-    topRow.append(iconWrap, titleEl, costBadgeEl);
-
     const subtitleEl = createEl(
       'div',
-      `margin-top:4px;font-size:9px;line-height:1.35;color:${C.textDim};`,
+      `margin-top:2px;font-size:8px;line-height:1.2;color:${theme.border};text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`,
       card.subtitle,
     );
     const metaEl = createEl(
       'div',
-      `margin-top:3px;font-size:9px;font-weight:700;color:${C.gold};font-variant-numeric:tabular-nums;`,
+      `margin-top:2px;font-size:8px;font-weight:700;color:${C.gold};text-align:center;font-variant-numeric:tabular-nums;`,
       '',
     );
     const dodgeEl = createEl(
       'div',
-      `margin-top:2px;font-size:9px;font-weight:700;color:${C.crimson};display:none;`,
+      `margin-top:2px;font-size:8px;font-weight:700;color:${C.crimson};text-align:center;display:none;`,
       '',
     );
     const blackoutMaskEl = createEl(
@@ -220,7 +232,7 @@ export class DraftCardTray {
       '墨水涂黑 · 盲选',
     );
 
-    root.append(topRow, subtitleEl, metaEl, dodgeEl, blackoutMaskEl);
+    root.append(portraitRow, titleEl, subtitleEl, metaEl, dodgeEl, blackoutMaskEl);
     root.addEventListener('click', () => {
       const hud = this.latestHud;
       if (!hud) return;
@@ -282,14 +294,17 @@ export class DraftCardTray {
     node.root.style.left = toPercentString(normX);
     node.root.style.top = toPercentString(normY);
 
-    let borderColor: string = C.cyan;
+    const series = card.unitId ? card.unitId.charAt(0) : 'E';
+    const theme = SERIES_FRAME_COLORS[series] ?? SERIES_FRAME_COLORS.E;
+    let borderColor: string = theme.border;
     if (isRunaway) borderColor = C.gold;
     else if (insufficient) borderColor = DISABLED_BORDER;
     node.root.style.borderColor = borderColor;
     node.root.style.zIndex = isRunaway ? '8' : '4';
-    node.root.style.opacity = insufficient ? '0.55' : '1';
-    node.root.style.filter = insufficient ? 'grayscale(0.85)' : 'none';
+    node.root.style.opacity = insufficient ? '0.58' : '1';
+    node.root.style.filter = insufficient ? 'grayscale(0.75) brightness(0.82)' : 'none';
     node.root.style.cursor = insufficient ? 'not-allowed' : 'pointer';
+    node.root.classList.toggle('draft-card--ready', !insufficient && !blackedOut);
 
     if (card.cost !== undefined) {
       node.costBadgeEl.style.background = insufficient ? DISABLED_BORDER : C.gold;
