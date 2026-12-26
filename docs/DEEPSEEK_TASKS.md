@@ -32,19 +32,19 @@
 
 | 任务 ID | 任务名称 | 负责目录 | 当前状态 | 依赖任务 |
 | :--- | :--- | :--- | :---: | :--- |
-| `DS-P1-01` | Phase 1 静态配置表（兵种 / Boss / 残缺系统） | `src/data/` | `TODO` | 无 |
-| `DS-P1-02` | 首批 6 个简单机制兵种实现 | `src/units/simple/` | `TODO` | `DS-P1-01` |
-| `DS-P1-03` | 三选一卡池抽取算法与顺境值公式 | `src/data/` | `TODO` | `DS-P1-01` |
-| `DS-P1-04` | 原创脱敏文案库（碎片墙 / 短语 / 陈列室） | `src/data/` | `TODO` | 无 |
-| `DS-P1-05` | 9:16 竖屏基础 UI 组件与诈骗展示层 | `src/ui/components/` | `TODO` | 无 |
-| `DS-P1-06` | 抖音平台本地 Mock 与基础测试套件 | `src/mocks/`, `tests/` | `TODO` | `DS-P1-01` ~ `DS-P1-03` |
+| `DS-P1-01` | Phase 1 静态配置表（兵种 / Boss / 残缺系统） | `src/data/` | `DONE` | 无 |
+| `DS-P1-02` | 首批 6 个简单机制兵种实现 | `src/units/simple/` | `DONE` | `DS-P1-01` |
+| `DS-P1-03` | 三选一卡池抽取算法与顺境值公式 | `src/data/` | `DONE` | `DS-P1-01` |
+| `DS-P1-04` | 原创脱敏文案库（碎片墙 / 短语 / 陈列室） | `src/data/` | `DONE` | 无 |
+| `DS-P1-05` | 9:16 竖屏基础 UI 组件与诈骗展示层 | `src/ui/components/` | `DONE` | 无 |
+| `DS-P1-06` | 抖音平台本地 Mock 与基础测试套件 | `src/mocks/`, `tests/` | `DONE` | `DS-P1-01` ~ `DS-P1-03` |
 
 ---
 
 ## 三、 任务卡详情
 
 ### 任务卡 `DS-P1-01`：Phase 1 静态配置表（兵种 / Boss / 残缺系统）
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/units.ts`
   * `src/data/bosses.ts`
@@ -72,7 +72,7 @@
 ---
 
 ### 任务卡 `DS-P1-02`：首批 6 个简单机制兵种实现
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/units/simple/A01_TrafficHunter.ts`
   * `src/units/simple/A02_MirrorWalker.ts`
@@ -99,7 +99,7 @@
 ---
 
 ### 任务卡 `DS-P1-03`：三选一卡池抽取算法与顺境值公式
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/draftPool.ts`
   * `src/data/prosperity.ts`
@@ -123,7 +123,7 @@
 ---
 
 ### 任务卡 `DS-P1-04`：原创脱敏文案库（碎片墙 / 短语 / 陈列室）
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/copywriting.ts`
 * **必须遵守的接口名**：`StoryFragmentConfig`、`QuickPhraseConfig`、`DeathExhibitConfig`（均从 `@/types` 导入）。
@@ -140,7 +140,7 @@
 ---
 
 ### 任务卡 `DS-P1-05`：9:16 竖屏基础 UI 组件与诈骗展示层
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/ui/components/PortraitHud.ts`
   * `src/ui/components/DraftCardTray.ts`
@@ -163,7 +163,7 @@
 ---
 
 ### 任务卡 `DS-P1-06`：抖音平台本地 Mock 与基础测试套件
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/mocks/douyinMock.ts`
   * `tests/helpers/testRng.ts`
@@ -184,3 +184,15 @@
   ```powershell
   npm run audit:deepseek; npx tsc --noEmit; npm test
   ```
+
+---
+
+## 四、 Phase 1 首批验收结论（Antigravity）
+
+* **门禁与测试**：`npm run audit:deepseek` PASS（29 文件 0 违规、零越权）、`npx tsc --noEmit` PASS（0 Error）、`npm test` PASS（3 个测试文件 / 34 个用例全绿）。
+* **语义复核**：
+  1. `A01.onBeforeAttack` 自行派发暴击伤害并返回 `false` 阻止默认普攻，完全符合核心约定。
+  2. `HudViewModel.isHpSwapped` 数值互换由 `src/core/` 在生成视图模型时完成，组件只读渲染，边界合理；居中显式提示文案在合并后的 Step 4 UI 联调微调中转为轻量视觉故障效果。
+  3. `B01` 修改自身 `lifecycle`/`reviveCount`、`D01` 钳制 `event.amount` 与核心 8 阶段规则拦截链及 3 秒快照回溯完全兼容。
+  4. `src/ui/components/` 的 `mount`/`render`/`getAnchorElement`/`onCommand` 可直接与 `WebCanvasRenderer` 接线；非 `DRAFT` 阶段刷新按钮显隐由 Step 4 联调微调收口。
+* **结论**：`DS-P1-01` ~ `DS-P1-06` **全部验收通过（`DONE`）**，正式合入基线并启动 Step 4 核心引擎开发。
