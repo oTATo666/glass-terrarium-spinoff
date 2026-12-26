@@ -24,6 +24,8 @@ const ZONE_STYLES: Readonly<Record<ZoneState['type'], { fill: string; stroke: st
   INK_BLACKOUT: { fill: 'rgba(10, 10, 14, 0.68)', stroke: 'rgba(90, 90, 105, 0.85)', label: '墨水' },
   REDLINE_LOCK: { fill: 'rgba(210, 26, 36, 0.28)', stroke: 'rgba(255, 92, 92, 0.92)', label: '即死封锁' },
   PARADOX_ROOM: { fill: 'rgba(120, 60, 190, 0.18)', stroke: 'rgba(205, 135, 255, 0.7)', label: '悖论房' },
+  SAVE_POINT: { fill: 'rgba(110, 240, 190, 0.18)', stroke: 'rgba(130, 250, 200, 0.8)', label: '存档点' },
+  GRAVITY_PULL: { fill: 'rgba(255, 130, 90, 0.18)', stroke: 'rgba(255, 160, 110, 0.82)', label: '引力场' },
 };
 
 /**

@@ -26,6 +26,10 @@ export const PROSPERITY_MAX = 100;
 export const UNIT_MERGE_THRESHOLD = 20;
 /** 全场活跃单位硬上限 */
 export const MAX_ACTIVE_UNITS = 120;
+/** 单局玩家出战卡组最少兵种数 */
+export const MIN_DECK_SIZE = 4;
+/** 单局玩家出战卡组最多兵种数 */
+export const MAX_DECK_SIZE = 6;
 /** Boss 即死红线触发前强制视觉预警时长（1.5s = 30 ticks） */
 export const REDLINE_WARNING_TICKS = 30;
 
@@ -128,4 +132,11 @@ export type CombatTag =
   | 'READ_ONLY_FIELD'
   | 'SUMMONED'
   | 'MELEE'
-  | 'RANGED';
+  | 'RANGED'
+  | 'ECHO_CLONE'
+  | 'SAVE_POINT'
+  | 'HEAL_CONVERT'
+  | 'TRAP_BOX'
+  | 'SOUND_RULE'
+  | 'POLYMORPH'
+  | 'PHYSICAL_WALL';

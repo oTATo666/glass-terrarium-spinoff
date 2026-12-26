@@ -5,3 +5,4 @@ export * from './boss';
 export * from './scam';
 export * from './system';
 export * from './platform';
+export * from './meta';

@@ -1,4 +1,5 @@
-import type { SystemId } from './common';
+import type { PlayableFaction, SeededRNG, SystemId, UnitId } from './common';
+import type { StatusEffectType } from './unit';
 
 /** 残缺系统静态配置契约 */
 export interface SystemConfig {
@@ -10,6 +11,61 @@ export interface SystemConfig {
   /** 单局最大触发次数；-1 表示无上限 */
   readonly maxTriggersPerMatch: number;
   readonly params: Readonly<Record<string, number>>;
+  /** 可选：风味文案（废案世界观吐槽） */
+  readonly flavorText?: string;
+  /** 可选：触发时机与用法提示 */
+  readonly triggerHint?: string;
+}
+
+/** 残缺系统触发时机 */
+export type SystemTriggerPhase =
+  | 'PRE_DRAFT'
+  | 'PRE_COMBAT'
+  | 'ON_ALLY_DEATH'
+  | 'ON_TICK'
+  | 'ROUND_END';
+
+/** 残缺系统确定性触发上下文 */
+export interface SystemEffectContext {
+  readonly round: number;
+  readonly tick: number;
+  readonly ownerFaction: PlayableFaction;
+  readonly rng: SeededRNG;
+  /** 冲突削弱系数（万分比，正常 10000，冲突削弱后 5000） */
+  readonly effectivenessBps: number;
+  readonly state: SystemRuntimeState;
+  readonly playerDeckUnitIds: readonly UnitId[];
+  readonly enemyDeckUnitIds: readonly UnitId[];
+  readonly playerPowerEstimate: number;
+  readonly enemyPowerEstimate: number;
+  readonly inheritedPassiveLabel?: string | null;
+}
+
+/** 残缺系统确定性触发结果 */
+export interface SystemEffectResult {
+  readonly triggered: boolean;
+  readonly summaryText: string;
+  readonly drawbackText: string;
+  readonly extraDraftCount?: number;
+  readonly bonusSpawnUnitIds?: readonly UnitId[];
+  readonly enemyNextRoundDamageBonusBps?: number;
+  readonly peekedEnemyUnitIds?: readonly UnitId[];
+  readonly simulatedOutcome?: 'WIN' | 'LOSE';
+  readonly exposedOwnUnitId?: UnitId | null;
+  readonly stolenBuffType?: StatusEffectType | null;
+  readonly boostedUnitId?: UnitId | null;
+  readonly sleepNextRoundUnitId?: UnitId | null;
+  readonly alignmentMode?: 'GOOD_HEAL' | 'EVIL_EXPLODE';
+  readonly blockOwnReviveThisRound?: boolean;
+  readonly selfDestructed?: boolean;
+  readonly moraleDelta?: number;
+}
+
+/** 残缺系统行为契约 */
+export interface SystemBehavior {
+  readonly systemId: SystemId;
+  readonly triggerPhases: readonly SystemTriggerPhase[];
+  trigger(ctx: SystemEffectContext): SystemEffectResult;
 }
 
 /** 残缺系统运行时槽位状态 */

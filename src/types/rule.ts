@@ -38,7 +38,8 @@ export type DamageFlag =
   | 'CAUSAL_DEBT'
   | 'NON_DIRECT'
   | 'AOE'
-  | 'SELF_DESTRUCT';
+  | 'SELF_DESTRUCT'
+  | 'CONCEPT_SNIPE';
 
 /** 经过规则管道流转的伤害/抹除事件 */
 export interface DamageEvent {
@@ -63,7 +64,9 @@ export type ZoneType =
   | 'READ_ONLY'
   | 'INK_BLACKOUT'
   | 'REDLINE_LOCK'
-  | 'PARADOX_ROOM';
+  | 'PARADOX_ROOM'
+  | 'SAVE_POINT'
+  | 'GRAVITY_PULL';
 
 /** 战场功能性地面区域 */
 export interface ZoneState {
@@ -188,6 +191,8 @@ export interface RuleContext {
   getZones(type?: ZoneType): readonly ZoneState[];
   getZonesAt(pos: Vec2Int, type?: ZoneType): readonly ZoneState[];
   getFactionSpawnPoint(faction: PlayableFaction): Vec2Int;
+  /** 可选：查询指定阵营当前已激活的残缺系统数量（供 A03 系统猎犬等使用） */
+  getActiveSystemCount?(faction: PlayableFaction): number;
 
   spawnUnit(req: SpawnRequest): readonly UnitRuntimeState[];
   spawnZone(

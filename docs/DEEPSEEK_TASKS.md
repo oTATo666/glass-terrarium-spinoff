@@ -196,3 +196,174 @@
   3. `B01` 修改自身 `lifecycle`/`reviveCount`、`D01` 钳制 `event.amount` 与核心 8 阶段规则拦截链及 3 秒快照回溯完全兼容。
   4. `src/ui/components/` 的 `mount`/`render`/`getAnchorElement`/`onCommand` 可直接与 `WebCanvasRenderer` 接线；非 `DRAFT` 阶段刷新按钮显隐由 Step 4 联调微调收口。
 * **结论**：`DS-P1-01` ~ `DS-P1-06` **全部验收通过（`DONE`）**，正式合入基线并启动 Step 4 核心引擎开发。
+
+---
+
+## 五、 Phase 2 外包任务看板与任务卡（全量内容扩充）
+
+> **Phase 2 契约冻结已完成**：`src/types/` 已增量补充 `MIN_DECK_SIZE` / `MAX_DECK_SIZE`、7 个 `CombatTag`、`CONCEPT_SNIPE`、`SAVE_POINT` / `GRAVITY_PULL`、`RuleContext.getActiveSystemCount?`、`SystemBehavior` 等契约，以及新建 [meta.ts](../src/types/meta.ts)。**DeepSeek 严禁再次修改 `src/types/`、`src/core/`、`src/network/`、`src/ui/WebCanvasRenderer.ts`、`src/main.ts` 与工程配置。**  
+> **数量账说明**：Phase 1 `PHASE1_UNITS` 共 **12 条** = **11 个可收集兵种**（`A01, A02, A05, B01, B04, C02, C03, C04, D01, D02, E02`）+ **1 个衍生小怪**（`D01_MINION`）。因此 Phase 2 需补齐 **19 个可收集兵种**（12 个 DeepSeek 简单实现 + 7 个仅写静态配置、逻辑由 Antigravity 攻坚的高难兵种），凑齐完整 **30 个可收集兵种（`A01`~`E06`）+ 1 个衍生小怪 = 31 条总配置**。
+
+### Phase 2 任务看板总表
+
+| 任务 ID | 任务名称 | 负责目录 | 当前状态 | 依赖任务 |
+| :--- | :--- | :--- | :---: | :--- |
+| `DS-P2-01` | 全量 30 兵种与 8 大 Boss 静态配置表补齐 | `src/data/` | `TODO` | 无 |
+| `DS-P2-02` | Phase 2 全部 12 个简单机制兵种行为实现 | `src/units/simple/` | `TODO` | `DS-P2-01` |
+| `DS-P2-03` | 8 大残缺系统文案完善与基础效果触发器 | `src/data/` | `TODO` | 无 |
+| `DS-P2-04` | 局外静态 UI（异常图鉴 / 卡组构筑 / 陈列室）与卡组校验 | `src/data/`, `src/ui/components/` | `TODO` | `DS-P2-01` |
+| `DS-P2-05` | Phase 2 数据完整性、12 兵种、8 系统与卡组测试套件 | `tests/` | `TODO` | `DS-P2-01` ~ `DS-P2-04` |
+
+---
+
+### 任务卡 `DS-P2-01`：全量 30 兵种与 8 大 Boss 静态配置表补齐
+* **状态**：`TODO`
+* **目标文件路径**：
+  * `src/data/units.ts`
+  * `src/data/bosses.ts`
+  * `src/data/index.ts`
+* **必须遵守的接口名**：`UnitConfig`、`UnitStats`、`BossConfig`、`CombatTag`、`BPS_BASE`、`TICK_RATE`、`LOGICAL_WIDTH`、`LOGICAL_HEIGHT`（均从 `@/types` 导入）。
+* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁破坏既有 `PHASE1_UNITS`（12 条）与 `PHASE1_BOSSES`（2 条）的导出与内容；严禁修改受保护目录。
+* **实现要求**：
+  1. **`src/data/units.ts`**：保持 `PHASE1_UNITS`（12 条）不变，新增 `PHASE2_UNITS: readonly UnitConfig[]`（严格 **19 条**，`inPhase1: false`, `draftWeight > 0`）：
+     * **12 个 DeepSeek 简单兵种**（`implementationOwner: 'DEEPSEEK'`）：
+       * `A03` 系统猎犬（`MID`, `ANTI_SYSTEM`）
+       * `A04` 静音仲裁者（`MID`, `SILENCE_FIELD`）
+       * `A06` 越界处刑官（`LATE`, `ANTI_GATE_CAMP`）
+       * `B02` SL 死士（`EARLY`, `SAVE_LOAD`）
+       * `B03` 时间债主（`MID`, `CAUSAL_DEBT`）
+       * `C06` 替身稻草人（`LATE`, `DAMAGE_TRANSFER`）
+       * `D03` 人皮礼盒（`MID`, `TRAP_BOX`）
+       * `D04` 高维狙击手（`MID`, `SNIPER`, `RANGED`）
+       * `D05` 因果倒置师（`LATE`, `CAUSAL_INVERT`, `RANGED`）
+       * `D06` 概念重锤手（`LATE`, `BUFF_STRIP`, `MELEE`）
+       * `E03` 西崖木门·堵门本体（`COLLAB`, `PHYSICAL_WALL`, `GATE_CAMP`）
+       * `E06` 坏档怀表（`COLLAB`, `READ_ONLY_FIELD`）
+     * **7 个 Antigravity 高难兵种**（`implementationOwner: 'ANTIGRAVITY'`，**DeepSeek 只写静态配置，严禁写行为代码**）：
+       * `B05` 平行宇宙投影（`LATE`, `ECHO_CLONE`）
+       * `B06` 存档点寄生物（`LATE`, `SAVE_POINT`）
+       * `C01` 伪人（`EARLY`, `DISGUISE`）
+       * `C05` 扭曲护士（`LATE`, `HEAL_CONVERT`）
+       * `E01` 失控的改写墨水团（`COLLAB`, `IFF_BLACKOUT`）
+       * `E04` 碎裂的风铃（`COLLAB`, `SOUND_RULE`）
+       * `E05` 切面投影（失控版）（`COLLAB`, `POLYMORPH`）
+     * 同时导出 `ALL_UNITS: readonly UnitConfig[]`（`[...PHASE1_UNITS, ...PHASE2_UNITS]`，共 **31 条**）、`COLLECTIBLE_UNITS: readonly UnitConfig[]`（`draftWeight > 0`，严格 **30 条**，`A01`~`E06` 各 6 个）；`UNIT_CONFIG_MAP` 改为索引 `ALL_UNITS`（31 条）。
+     * 所有 `stats` 与 `params` 均为非负整数；机制与反制文案严格对齐 `glass_terrarium_spinoff_plan.md`。
+  2. **`src/data/bosses.ts`**：保持 `PHASE1_BOSSES`（2 条）不变，新增 `PHASE2_BOSSES: readonly BossConfig[]`（严格 **6 条**，`inPhase1: false`）：
+     * 表层 Boss（3 个，`tier: 'SURFACE'`, `startsUncoordinated: false`）：`BOSS_BRANCH`（回档锚点怪·坏档枯枝）、`BOSS_TYRANT`（堵门暴君·零帧起手）、`BOSS_LOOM`（因果织布机·莫比乌斯）。
+     * 跨时间线 Boss（3 个，`tier: 'CROSS_TIMELINE'`, `startsUncoordinated: true`, `cosmicPenaltyRateBps > 0`）：`BOSS_PSEUDO_GOD`（高位阶伪神·Lv.9999）、`BOSS_PARADOX_BOX`（迷雾星海·嵌套悖论箱）、`BOSS_ABSOLUTE_NUM`（绝对数值体·零帧一拳）。
+     * 同时导出 `ALL_BOSSES: readonly BossConfig[]`（8 条），`BOSS_CONFIG_MAP` 索引 `ALL_BOSSES`。
+  3. **`src/data/index.ts`**：确保上述新增常量统一 re-export。
+* **验收命令**：
+  ```powershell
+  npm run audit:deepseek; npx tsc --noEmit; npx vitest run tests/data-integrity.test.ts
+  ```
+
+---
+
+### 任务卡 `DS-P2-02`：Phase 2 全部 12 个简单机制兵种行为实现
+* **状态**：`TODO`
+* **目标文件路径**：
+  * `src/units/simple/A03_SystemHound.ts`
+  * `src/units/simple/A04_SilenceArbiter.ts`
+  * `src/units/simple/A06_BorderExecutioner.ts`
+  * `src/units/simple/B02_SaveLoadSoldier.ts`
+  * `src/units/simple/B03_TimeCreditor.ts`
+  * `src/units/simple/C06_Scarecrow.ts`
+  * `src/units/simple/D03_MimicGiftBox.ts`
+  * `src/units/simple/D04_DimensionSniper.ts`
+  * `src/units/simple/D05_CausalInverter.ts`
+  * `src/units/simple/D06_ConceptHammer.ts`
+  * `src/units/simple/E03_WestCliffDoor.ts`
+  * `src/units/simple/E06_CorruptWatch.ts`
+  * `src/units/simple/index.ts`
+* **必须遵守的接口名**：`UnitBehavior`、`UnitRuntimeState`、`DamageEvent`、`RuleContext`、`BPS_BASE`、`TICK_RATE`、`LOGICAL_WIDTH`、`LOGICAL_HEIGHT`（均从 `@/types` 导入）。
+* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁直接修改其他单位的 `hp` 或 `lifecycle`（必须经 `ctx.dispatchDamage` / `ctx.applyStatus` / `ctx.removeStatus`）；所有派生反伤/转移事件必须传 `propagationDepth = 1`；严禁修改受保护目录。
+* **实现要求**：
+  1. **`A03_SystemHound`（系统猎犬）**：`onBeforeAttack` 读取敌方系统数量（`ctx.getActiveSystemCount?.(enemyFaction) ?? 0`）与目标当前状态数，每项按 `params.bonusPerStackBps`（默认 `2500`）叠加倍率后派发 `['DIRECT', 'CRITICAL']` 伤害并返回 `false`（阻止重复普攻）。
+  2. **`A04_SilenceArbiter`（静音仲裁者）**：`onSpawn`/`onTick` 周期铺设 `SILENCE` 区域并对区内非友方单位施加 `SILENCED` 状态（持续 `40 ticks`）。
+  3. **`A06_BorderExecutioner`（越界处刑官）**：`onTick` 检测深入己方半场（`PLAYER` 方 `y >= LOGICAL_HEIGHT * 0.65`；`ENEMY` 方 `y <= LOGICAL_HEIGHT * 0.35`）的敌方非 `BOSS` 单位，冷却结束时瞬移到目标旁并派发 `['DIRECT', 'TRUE_DAMAGE']` 巨额处刑伤害（`params.executeDamage`）。
+  4. **`B02_SaveLoadSoldier`（SL 死士）**：`onBeforeDeath` 在非 `ERASED`、非 `READ_ONLY` 区/状态、且 `self.reviveCount < 3` 时，置 `self.reviveCount += 1`、`self.lifecycle = 'ALIVE'`、`self.hp = self.maxHp`，并叠加 `BUFF_HASTE`（`expiresTick: -1` 或长时）提升攻速移速，返回 `true` 阻止死亡。
+  5. **`B03_TimeCreditor`（时间债主）**：`onBeforeAttack` 普攻后给目标施加 `CAUSAL_DEBT`（`value: 15000`, `expiresTick: ctx.tick + 120`），返回 `true` 允许常规普攻结算。
+  6. **`C06_Scarecrow`（替身稻草人）**：`onSpawn` 绑定敌方当前 `powerScore` 最高且非 `UNCOORDINATED` 的单位 ID 存入 `customCounters.boundTargetId`；`onDamageIntercept` 仅当 `event.propagationDepth === 0 && !event.cancelled && !event.convertedToHeal && !ctx.hasStatus(self, 'SILENCED')` 时，将 `50%` 伤害通过 `ctx.dispatchDamage(..., ['TRANSFERRED'], 1)` 转移给绑定目标。
+  7. **`D03_MimicGiftBox`（人皮礼盒）**：`onSpawn` 置于战场中线附近（`y = LOGICAL_HEIGHT / 2`）且不移动；`onTick` 检测首个进入碰撞半径（`params.trapRadius`）的敌方单位，施加 `IMPRISONED`（`80 ticks` = 4 秒）并召唤 `2` 只 `D01_MINION`，用 `customCounters.triggered = 1` 确保只触发 1 次。
+  8. **`D04_DimensionSniper`（高维狙击手）**：`selectTarget` 无视距离锁定敌方 `ALIVE` 且 `powerScore` 最高的单位；`onBeforeAttack` 派发 `['DIRECT', 'CONCEPT_SNIPE']` 伤害并返回 `false`。
+  9. **`D05_CausalInverter`（因果倒置师）**：`onTick` 每 `100 ticks`（5 秒）锁定敌方最高 `powerScore` 且非 `UNCOORDINATED` 的单位，施加 `CAUSAL_INVERTED`（`60 ticks` = 3 秒）。
+  10. **`D06_ConceptHammer`（概念重锤手）**：长前摇普攻命中时（`onBeforeAttack`），移除目标 `INVINCIBLE`、`HP_LOCKED`、`BUFF_HASTE`、`DISGUISED` 正面状态、将 `target.shield = 0` 并置 `target.reviveCount = Math.max(target.reviveCount, 99)`（清空后续复活资格），随后派发 `['DIRECT', 'TRUE_DAMAGE']` 返回 `false`。
+  11. **`E03_WestCliffDoor`（西崖木门·堵门本体）**：`onSpawn` 瞬移拍在敌方出生点正中，记录 `customCounters.openTick = ctx.tick + 80`（4 秒）；期间对附近敌方施加 `IMPRISONED` / `SLOWED`；到达 `openTick` 后释放一次 `['AOE', 'NON_DIRECT']` 伤害并置 `self.customCounters.opened = 1`。
+  12. **`E06_CorruptWatch`（坏档怀表）**：`onSpawn`/`onTick` 周期维护局部 `READ_ONLY` 只读区，并给区内单位施加 `READ_ONLY` 短时标记（`expiresTick: ctx.tick + 16`），禁回血/复活/回溯增血。
+  13. **`src/units/simple/index.ts`**：保留并扩充 `SIMPLE_UNIT_BEHAVIORS`（**全部 18 个简单兵种**）与 `SIMPLE_UNIT_BEHAVIOR_MAP`，同时导出 `PHASE1_SIMPLE_UNIT_BEHAVIORS`（6 个）与 `PHASE2_SIMPLE_UNIT_BEHAVIORS`（12 个）。
+* **验收命令**：
+  ```powershell
+  npm run audit:deepseek; npx tsc --noEmit; npx vitest run tests/simple-units-p2.test.ts tests/simple-units.test.ts
+  ```
+
+---
+
+### 任务卡 `DS-P2-03`：8 大残缺系统文案完善与基础效果触发器
+* **状态**：`TODO`
+* **目标文件路径**：
+  * `src/data/systems.ts`
+  * `src/data/systemEffects.ts`
+  * `src/data/index.ts`
+* **必须遵守的接口名**：`SystemConfig`、`SystemBehavior`、`SystemEffectContext`、`SystemEffectResult`、`SystemTriggerPhase`、`BPS_BASE`（均从 `@/types` 导入）。
+* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；一切随机必须走 `ctx.rng`；严禁修改受保护目录。
+* **实现要求**：
+  1. **`src/data/systems.ts`**：保留既有字段与对称 `conflictsWith` 关系，为 `S01 ~ S08` 全部补齐 `flavorText` 与 `triggerHint` 原创阴间文案。
+  2. **`src/data/systemEffects.ts`**：导出 `SYSTEM_BEHAVIORS: readonly SystemBehavior[]`、`SYSTEM_BEHAVIOR_MAP: ReadonlyMap<SystemId, SystemBehavior>`，全部纯函数确定性实现并响应 `ctx.effectivenessBps`（冲突削弱 `5000` 时按比例衰减正面数值）：
+     * `S01`（`PRE_DRAFT`）：从敌方卡组抽 1 张真牌 + 从 `COLLECTIBLE_UNITS` 抽 1 张假牌，返回 `peekedEnemyUnitIds`（共 2 张，不标记真伪）。
+     * `S02`（`PRE_COMBAT`）：按 `effectivenessBps` 计算额外 `extraDraftCount` 与 `bonusSpawnUnitIds`（从己方卡组挑），固定副作用 `enemyNextRoundDamageBonusBps: 1500`。
+     * `S03`（`PRE_COMBAT`）：比较 `playerPowerEstimate` 与 `enemyPowerEstimate` 并叠加确定性波动返回 `simulatedOutcome: 'WIN' | 'LOSE'`（不给过程）。
+     * `S04`（`PRE_COMBAT`）：返回一个 `stolenBuffType`（如 `'BUFF_HASTE'`）并暴露 `exposedOwnUnitId`（己方卡组首张或最高分）。
+     * `S05`（`PRE_COMBAT`）：从 `playerDeckUnitIds` 确定性选 1 个作为 `boostedUnitId`，同时设 `sleepNextRoundUnitId` 为同一单位。
+     * `S06`（`ON_ALLY_DEATH`）：按 `Math.floor(ctx.tick / 100) % 2 === 0` 切换 `alignmentMode: 'GOOD_HEAL' | 'EVIL_EXPLODE'`。
+     * `S07`（`ROUND_END`）：若 `ctx.state.triggersUsed + 1 >= 2` 返回 `selfDestructed: true, moraleDelta: -1`，否则正常继承提示。
+     * `S08`（`PRE_COMBAT`）：从 `COLLECTIBLE_UNITS` 中 `unlockStage === 'LATE'` 的兵种用 `ctx.rng.pick` 挑 1 只放入 `bonusSpawnUnitIds`，并固定返回 `blockOwnReviveThisRound: true`。
+  3. **`src/data/index.ts`**：re-export `systemEffects`。
+* **验收命令**：
+  ```powershell
+  npm run audit:deepseek; npx tsc --noEmit; npx vitest run tests/systems-p2.test.ts
+  ```
+
+---
+
+### 任务卡 `DS-P2-04`：局外静态 UI（异常图鉴 / 卡组构筑 / 陈列室）与卡组校验
+* **状态**：`TODO`
+* **目标文件路径**：
+  * `src/data/deckValidation.ts`
+  * `src/ui/components/AnomalyCompendium.ts`
+  * `src/ui/components/DeckBuilderPanel.ts`
+  * `src/ui/components/DeathGalleryPanel.ts`
+  * `src/ui/components/index.ts`
+  * `src/data/index.ts`
+* **必须遵守的接口名**：`CompendiumViewModel`、`DeckBuilderViewModel`、`DeathGalleryViewModel`、`DeckValidationResult`、`MetaUiCommand`、`MIN_DECK_SIZE`、`MAX_DECK_SIZE`（均从 `@/types` 导入）。
+* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁使用 `innerHTML` 拼动态文本（统一 `textContent`）；组件只读渲染 ViewModel 并通过 `onCommand: (cmd: MetaUiCommand) => void` 回调。
+* **实现要求**：
+  1. **`src/data/deckValidation.ts`**：导出纯函数 `validateDeck(selectedUnitIds: readonly UnitId[], unlockedUnitIds: readonly UnitId[], unitMap: ReadonlyMap<UnitId, UnitConfig>): DeckValidationResult`：校验张数在 `[MIN_DECK_SIZE(4), MAX_DECK_SIZE(6)]`、无重复 ID、均存在且 `draftWeight > 0`（拒绝 `D01_MINION`）、均已解锁；不合格时返回清晰中文 `reason`。
+  2. **`AnomalyCompendium.ts`**：异常图鉴面板（3 页签：`兵种 / Boss / 残缺系统`），展示已解锁详情与未解锁剪影占位，点击条目回调 `SELECT_COMPENDIUM_ENTRY`，底部支持 `CLOSE_META_PANEL`。
+  3. **`DeckBuilderPanel.ts`**：4~6 张出战卡组构筑面板，显示当前已选数量、校验结果提示、每个兵种选中态与点击回调 `TOGGLE_DECK_UNIT`，底部提供 `RESET_DEFAULT_DECK` 与 `CONFIRM_DECK`（非法时禁用确认按钮）。
+  4. **`DeathGalleryPanel.ts`**：失败者陈列室 & 废案碎片墙面板，展示晴天娃娃离谱死法徽章墙（点击回调 `SELECT_EXHIBIT`）及按 `totalDeaths` 解锁的 `[墨水涂黑]` 正作线索碎片墙。
+  5. **`src/ui/components/index.ts`** 与 **`src/data/index.ts`**：补充 re-export。
+* **验收命令**：
+  ```powershell
+  npm run audit:deepseek; npx tsc --noEmit
+  ```
+
+---
+
+### 任务卡 `DS-P2-05`：Phase 2 数据完整性、12 兵种、8 系统与卡组测试套件
+* **状态**：`TODO`
+* **目标文件路径**：
+  * `tests/data-integrity.test.ts`
+  * `tests/simple-units-p2.test.ts`
+  * `tests/systems-p2.test.ts`
+* **必须遵守的接口名**：`UnitConfig`、`BossConfig`、`SystemBehavior`、`SystemEffectContext`、`DeckValidationResult`、`MIN_DECK_SIZE`、`MAX_DECK_SIZE`（均从 `@/types` 导入）。
+* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁破坏既有 Phase 1 测试断言（若更新 `UNIT_CONFIG_MAP.size` 断言，保留 `PHASE1_UNITS.length === 12` 与 `PHASE1_BOSSES.length === 2` 回归断言）。
+* **实现要求**：
+  1. **`tests/data-integrity.test.ts`**：新增校验 `PHASE2_UNITS` 严格 19 条、`COLLECTIBLE_UNITS` 严格 30 条（`A/B/C/D/E` 各 6 个且 `draftWeight > 0`）、`ALL_UNITS` 31 条（唯一 ID、全非负整数）、`ALL_BOSSES` 8 条（4 表层 + 4 跨线）、`SIMPLE_UNIT_BEHAVIORS` 18 条、`validateDeck` 全边界用例（<4 张、>6 张、重复、未解锁、含 `D01_MINION`、合法 4/6 张）。
+  2. **`tests/simple-units-p2.test.ts`**：逐一测试 `DS-P2-02` 的 12 个简单兵种核心行为（重点断言：`C06` 反伤/转移 `propagationDepth === 1` 不死循环、`B02` 最多 3 次复活且受 `READ_ONLY`/`ERASED` 阻止、`D04` 锁定最高 `powerScore` 且带 `CONCEPT_SNIPE`、`D06` 清空正面状态与复活资格、`E03` 4 秒后触发 AOE、`E06` 铺只读区）。
+  3. **`tests/systems-p2.test.ts`**：逐一测试 `S01 ~ S08` 确定性触发、同 seed 一致性、`effectivenessBps = 5000` 冲突削弱、`S07` 触发 2 次自毁、`S08` 封禁复活。
+* **验收命令**：
+  ```powershell
+  npm run audit:deepseek; npx tsc --noEmit; npm test
+  ```
