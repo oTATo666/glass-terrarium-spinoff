@@ -1,0 +1,175 @@
+import type {
+  BattlePhase,
+  BossId,
+  EntityId,
+  EntityLayer,
+  EntityLifecycle,
+  Faction,
+  PlayableFaction,
+  SystemId,
+  UiAnchorSlot,
+  UnitId,
+  Vec2Int,
+} from './common';
+import type { CardOption, ProsperityState, VisualCueEvent, ZoneState } from './rule';
+
+export type UIScamType =
+  | 'RUNAWAY_CARD'
+  | 'UNILATERAL_SPEED_UP'
+  | 'HP_BAR_SWAP'
+  | 'FAKE_AD_POPUP'
+  | 'FAKE_EMPTY_BOSS_HP'
+  | 'COUNTDOWN_TAMPER'
+  | 'INK_BLACKOUT_CARD'
+  | 'UI_HIDDEN_AVATAR'
+  | 'FAKE_SYSTEM_ANNOUNCEMENT';
+
+interface UIScamBase {
+  readonly scamId: string;
+  readonly startTick: number;
+  readonly durationTicks: number;
+}
+
+/** 9 种 UI 诈骗事件（严格判别联合） */
+export type UIScamEvent =
+  | (UIScamBase & {
+      readonly type: 'RUNAWAY_CARD';
+      readonly cardId: string;
+      /** 最多躲避次数（防软锁上限 2） */
+      readonly maxDodges: number;
+      /** 归一化安全区坐标 [0.08, 0.92] */
+      readonly nextNormX: number;
+      readonly nextNormY: number;
+    })
+  | (UIScamBase & {
+      readonly type: 'UNILATERAL_SPEED_UP';
+      readonly targetFaction: PlayableFaction;
+      readonly speedMultiplierBps: number;
+    })
+  | (UIScamBase & {
+      readonly type: 'HP_BAR_SWAP';
+      readonly visualOnly: true;
+    })
+  | (UIScamBase & {
+      readonly type: 'FAKE_AD_POPUP';
+      readonly title: string;
+      readonly body: string;
+      /** 关闭按钮最多躲避次数（防软锁上限 1） */
+      readonly closeDodgeMax: number;
+    })
+  | (UIScamBase & {
+      readonly type: 'FAKE_EMPTY_BOSS_HP';
+      readonly bossId: BossId;
+    })
+  | (UIScamBase & {
+      readonly type: 'COUNTDOWN_TAMPER';
+      readonly displayedSeconds: number;
+      readonly actualLockTicks: number;
+    })
+  | (UIScamBase & {
+      readonly type: 'INK_BLACKOUT_CARD';
+      readonly cardId: string;
+    })
+  | (UIScamBase & {
+      readonly type: 'UI_HIDDEN_AVATAR';
+      readonly avatarEntityId: EntityId;
+      readonly slot: UiAnchorSlot;
+      readonly hp: number;
+      readonly maxHp: number;
+    })
+  | (UIScamBase & {
+      readonly type: 'FAKE_SYSTEM_ANNOUNCEMENT';
+      readonly text: string;
+    });
+
+/** UI / 网络层进入核心引擎的唯一合法指令联合 */
+export type PlayerCommand =
+  | { readonly type: 'SELECT_CARD'; readonly cardId: string; readonly tick: number }
+  | { readonly type: 'REFRESH_DRAFT'; readonly tick: number }
+  | { readonly type: 'TOGGLE_SPEED'; readonly requested2x: boolean; readonly tick: number }
+  | { readonly type: 'SELECT_SYSTEM'; readonly systemId: SystemId; readonly tick: number }
+  | { readonly type: 'CLICK_UI_AVATAR'; readonly avatarEntityId: EntityId; readonly tick: number }
+  | { readonly type: 'DISMISS_FAKE_AD'; readonly scamId: string; readonly tick: number }
+  | { readonly type: 'SEND_QUICK_PHRASE'; readonly phraseId: string; readonly tick: number }
+  | { readonly type: 'TOSS_SOUL_ANCHOR'; readonly anchorId: number; readonly tick: number }
+  | { readonly type: 'START_NEXT_ROUND'; readonly tick: number };
+
+/** HUD 单侧展示数据 */
+export interface HudSideView {
+  readonly label: string;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly unitCount: number;
+  readonly hearts: number;
+  readonly prosperity: ProsperityState;
+}
+
+/** 渲染层只读 HUD 视图模型（血条互换仅在此层生效） */
+export interface HudViewModel {
+  readonly phase: BattlePhase;
+  readonly round: number;
+  readonly tick: number;
+  readonly player: HudSideView;
+  readonly enemy: HudSideView;
+  readonly isHpSwapped: boolean;
+  readonly speed2xActive: boolean;
+  readonly countdownDisplayedSec: number;
+  readonly draftCards: readonly CardOption[];
+  readonly activeScams: readonly UIScamEvent[];
+  readonly ownedSystemIds: readonly SystemId[];
+  readonly bossName: string | null;
+  readonly bossDisplayedHp: number;
+  readonly bossMaxHp: number;
+  readonly bossChapterBanner: string | null;
+  readonly redlineWarningText: string | null;
+  readonly redlineWarningRemainingTicks: number;
+}
+
+/** 回合/整局结算展示数据 */
+export interface RoundSettlementView {
+  readonly round: number;
+  readonly matchEnded: boolean;
+  readonly didWin: boolean;
+  readonly playerHearts: number;
+  readonly enemyHearts: number;
+  readonly mvpUnitId: UnitId | null;
+  readonly mvpUnitName: string | null;
+  readonly prosperityDelta: number;
+  readonly sanctionLabel: string | null;
+  readonly traitorLabel: string | null;
+  readonly offeredSystemIds: readonly SystemId[];
+  readonly exhibitTitle: string | null;
+}
+
+/** 核心向渲染层导出的轻量实体快照 */
+export interface EntityRenderItem {
+  readonly entityId: EntityId;
+  readonly unitId: UnitId;
+  readonly faction: Faction;
+  readonly layer: EntityLayer;
+  readonly lifecycle: EntityLifecycle;
+  readonly pos: Vec2Int;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly stackCount: number;
+  readonly isUncoordinated: boolean;
+  readonly isSoulAnchored: boolean;
+  readonly uiAnchorSlot: UiAnchorSlot | null;
+}
+
+/** 完整单帧渲染快照 */
+export interface RenderSnapshot {
+  readonly tick: number;
+  readonly entities: readonly EntityRenderItem[];
+  readonly zones: readonly ZoneState[];
+  readonly visualCues: readonly VisualCueEvent[];
+  readonly hud: HudViewModel;
+  readonly settlement: RoundSettlementView | null;
+}
+
+/** 渲染桥接契约（Web Canvas 与未来 Cocos Creator 3.x 共用） */
+export interface IRendererBridge {
+  mount(commandSink: (cmd: PlayerCommand) => void): void;
+  render(snapshot: RenderSnapshot): void;
+  unmount(): void;
+}

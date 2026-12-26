@@ -1,0 +1,131 @@
+/** 逻辑模拟帧率（Hz） */
+export const TICK_RATE = 20;
+/** 单逻辑帧时长（毫秒） */
+export const TICK_MS = 50;
+/** 9:16 竖屏设计分辨率宽（px） */
+export const STAGE_WIDTH = 900;
+/** 9:16 竖屏设计分辨率高（px） */
+export const STAGE_HEIGHT = 1600;
+/** 逻辑坐标相对设计像素的整数放大倍率 */
+export const COORD_SCALE = 10;
+/** 逻辑战场宽度（全整数坐标系） */
+export const LOGICAL_WIDTH = 9000;
+/** 逻辑战场高度（全整数坐标系） */
+export const LOGICAL_HEIGHT = 16000;
+/** 万分比基数（100% = 10000） */
+export const BPS_BASE = 10000;
+/** 时间回溯窗口长度（3s * 20Hz = 60 ticks） */
+export const REWIND_WINDOW_TICKS = 60;
+/** 每局玩家初始心数 */
+export const MAX_HEARTS = 4;
+/** 残缺系统槽上限 */
+export const MAX_SYSTEM_SLOTS = 3;
+/** 顺境值上限 */
+export const PROSPERITY_MAX = 100;
+/** 单兵种触发视觉合体的存活上限 */
+export const UNIT_MERGE_THRESHOLD = 20;
+/** 全场活跃单位硬上限 */
+export const MAX_ACTIVE_UNITS = 120;
+/** Boss 即死红线触发前强制视觉预警时长（1.5s = 30 ticks） */
+export const REDLINE_WARNING_TICKS = 30;
+
+export type EntityId = number;
+export type UnitId = string;
+export type BossId = string;
+export type SystemId = string;
+
+export type Faction = 'PLAYER' | 'ENEMY' | 'NEUTRAL' | 'BOSS';
+export type PlayableFaction = 'PLAYER' | 'ENEMY';
+export type EntityTier = 'MINION' | 'ELITE' | 'BOSS' | 'AVATAR' | 'STRUCTURE';
+export type EntityLifecycle = 'ALIVE' | 'REVIVING' | 'DEAD' | 'ERASED';
+export type EntityLayer = 'BATTLEFIELD' | 'UI_OVERLAY';
+
+export type BattlePhase =
+  | 'PREP'
+  | 'DRAFT'
+  | 'COMBAT'
+  | 'BOSS_INTERVENTION'
+  | 'ROUND_RESULT'
+  | 'MATCH_END';
+
+export type MatchMode = 'PVP_DUEL' | 'COOP_RAID';
+export type BossPhaseId = 'P1' | 'P2' | 'P3';
+
+export type UiAnchorSlot =
+  | 'CARD_SLOT_0'
+  | 'CARD_SLOT_1'
+  | 'CARD_SLOT_2'
+  | 'SPEED_BTN'
+  | 'HP_BAR_CORNER'
+  | 'PROSPERITY_BAR';
+
+/** 全整数二维坐标（逻辑坐标系 9000×16000） */
+export interface Vec2Int {
+  x: number;
+  y: number;
+}
+
+/** 全整数矩形区域 */
+export interface RectInt {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 可序列化确定性随机源状态 */
+export interface SeededRNGState {
+  readonly algorithm: 'mulberry32' | 'xorshift32';
+  readonly seed: number;
+  readonly callCount: number;
+}
+
+/** 确定性伪随机源接口（严禁原生随机数） */
+export interface SeededRNG {
+  /** 返回 [0, 1) 之间的确定性浮点伪随机数 */
+  next(): number;
+  /** 返回 [min, max] 闭区间内的确定性整数 */
+  nextInt(min: number, max: number): number;
+  /** 万分比概率判定（bps ∈ [0, 10000]） */
+  chanceBps(bps: number): boolean;
+  /** 从非空数组中确定性随机选取 1 项 */
+  pick<T>(items: readonly T[]): T;
+  /** 按非负整数权重确定性随机选取 1 项 */
+  pickWeighted<T>(items: readonly T[], getWeight: (item: T) => number): T;
+  /** 返回确定性洗牌后的新数组（不修改原数组） */
+  shuffle<T>(items: readonly T[]): T[];
+  /** 导出当前状态供快照或联机校验 */
+  getState(): SeededRNGState;
+  /** 恢复到指定状态 */
+  setState(state: SeededRNGState): void;
+}
+
+/** 兵种底层机制标签 */
+export type CombatTag =
+  | 'RULE_EXECUTION'
+  | 'ANTI_MOVING'
+  | 'REFLECT'
+  | 'ANTI_SYSTEM'
+  | 'SILENCE_FIELD'
+  | 'ANTI_GIMMICK_FIELD'
+  | 'ANTI_GATE_CAMP'
+  | 'REVIVE'
+  | 'SAVE_LOAD'
+  | 'CAUSAL_DEBT'
+  | 'TIME_REWIND'
+  | 'DISGUISE'
+  | 'PUDDLE_ZONE'
+  | 'CLONE_SPLIT'
+  | 'POSSESSION'
+  | 'DAMAGE_TRANSFER'
+  | 'HP_LOCK'
+  | 'GATE_CAMP'
+  | 'SNIPER'
+  | 'CAUSAL_INVERT'
+  | 'BUFF_STRIP'
+  | 'IFF_BLACKOUT'
+  | 'COORDINATE_SCAN'
+  | 'READ_ONLY_FIELD'
+  | 'SUMMONED'
+  | 'MELEE'
+  | 'RANGED';
