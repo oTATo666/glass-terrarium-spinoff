@@ -32,6 +32,31 @@ export interface UiAvatarState {
   readonly destroyed: boolean;
 }
 
+/** 嵌套悖论箱子房间矛盾规则 */
+export type ParadoxRoomRule =
+  | 'MOVE_INSTANT_KILL'
+  | 'STILL_INSTANT_KILL'
+  | 'HEAL_TO_TRUE_DMG';
+
+/** 嵌套悖论箱子房间运行态 */
+export interface ParadoxRoomState {
+  readonly roomIndex: 0 | 1 | 2;
+  readonly rule: ParadoxRoomRule;
+  readonly yMin: number;
+  readonly yMax: number;
+  readonly dividerErased: boolean;
+}
+
+/** 绝对数值体底层供能桩运行态 */
+export interface PowerPylonState {
+  readonly pylonEntityId: EntityId;
+  readonly slot: UiAnchorSlot | 'BATTLEFIELD_REAR';
+  readonly revealed: boolean;
+  readonly destroyed: boolean;
+  readonly hp: number;
+  readonly maxHp: number;
+}
+
 /** 叙事层读日志摘要（本地存储与云端共用字段） */
 export interface NarrativeLogSummary {
   readonly totalMatches: number;
@@ -39,6 +64,9 @@ export interface NarrativeLogSummary {
   readonly mostUsedUnit: UnitId | null;
   readonly lastDeathCard: UnitId | null;
   readonly winRateDeck: readonly UnitId[];
+  readonly recentDeathCauses?: readonly string[];
+  readonly favoriteOpeningUnit?: UnitId | null;
+  readonly lastChapterBanner?: string | null;
 }
 
 /** Boss 静态配置契约 */
@@ -85,6 +113,18 @@ export interface BossRuntimeState {
   chapterBannerText: string | null;
   pendingRedlineTick: number | null;
   pendingRedlineReason: string | null;
+  /** Lv.9999 伪神：必成加护（概率事件强制 100% 成功） */
+  guaranteedProcActive?: boolean;
+  /** Lv.9999 伪神：位阶压制伤害上限（常规攻击强制钳制为 1） */
+  rankCrushCap?: number;
+  /** 迷雾星海·嵌套悖论箱：3 个嵌套矛盾子房间 */
+  paradoxRooms?: ParadoxRoomState[];
+  /** 迷雾星海·嵌套悖论箱：下次打乱房间顺序的 tick */
+  nextRoomShuffleTick?: number | null;
+  /** 绝对数值体：常规机制压制是否激活 */
+  numericCrushActive?: boolean;
+  /** 绝对数值体：3 座底层供能桩/指令终端 */
+  powerPylons?: PowerPylonState[];
 }
 
 /** 高难 Boss 行为契约（由 src/core/ 独占实现） */

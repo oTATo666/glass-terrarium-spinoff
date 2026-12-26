@@ -12,6 +12,7 @@ import type {
   Vec2Int,
 } from './common';
 import type { CardOption, ProsperityState, VisualCueEvent, ZoneState } from './rule';
+import type { SystemSlotEvaluation } from './system';
 
 export type UIScamType =
   | 'RUNAWAY_CARD'
@@ -130,6 +131,8 @@ export interface HudViewModel {
   readonly redlineWarningRemainingTicks: number;
   readonly realTimeDeployEnabled?: boolean;
   readonly refreshEnergyCost?: number;
+  readonly systemSlotEvaluations?: readonly SystemSlotEvaluation[];
+  readonly bossMechanicHint?: string | null;
 }
 
 /** 回合/整局结算展示数据 */

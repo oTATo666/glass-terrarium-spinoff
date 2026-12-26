@@ -68,6 +68,14 @@ export interface SystemBehavior {
   trigger(ctx: SystemEffectContext): SystemEffectResult;
 }
 
+/** 残缺系统槽位冲突评估结果（供冲突判定器与 HUD 标记共用） */
+export interface SystemSlotEvaluation {
+  readonly systemId: SystemId;
+  readonly effectivenessBps: number;
+  readonly conflictedWith: readonly SystemId[];
+  readonly disabledByBoss: boolean;
+}
+
 /** 残缺系统运行时槽位状态 */
 export interface SystemRuntimeState {
   readonly systemId: SystemId;
