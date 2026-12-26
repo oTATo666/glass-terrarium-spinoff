@@ -106,7 +106,11 @@ export type VisualCueType =
   | 'BASE_PULSE'
   | 'PLAYER_DROP'
   | 'ENEMY_RIFT'
-  | 'COUNTER_BANNER';
+  | 'COUNTER_BANNER'
+  | 'REDACTION_SLASH'
+  | 'GLASS_SHATTER'
+  | 'SCAM_HIJACK_AD'
+  | 'ENERGY_REFUND';
 
 /** 供渲染层消费的轻量表现提示事件 */
 export interface VisualCueEvent {

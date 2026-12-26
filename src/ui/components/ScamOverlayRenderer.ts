@@ -169,13 +169,21 @@ export class ScamOverlayRenderer {
       `margin-top:6px;font-size:9px;color:${C.textMuted};`,
       '纯整活假弹窗 · 不跳转任何广告',
     );
+    const btnRow = createEl('div', 'margin-top:8px;display:flex;align-items:center;justify-content:center;gap:8px;');
+    const hijackBtn = createEl(
+      'button',
+      `padding:5px 10px;border-radius:3px;border:2px solid ${C.gold};background:linear-gradient(90deg,#59162d,#8f1d40);color:${C.gold};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:0 0 10px rgba(255,209,102,0.4);`,
+      '⚡ 转发给敌方',
+    );
+    hijackBtn.type = 'button';
     const closeBtn = createEl(
       'button',
-      `margin-top:8px;padding:5px 16px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};transition:transform 0.12s linear;`,
+      `padding:5px 14px;border-radius:3px;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};transition:transform 0.12s linear;`,
       '关闭',
     );
     closeBtn.type = 'button';
-    root.append(titleEl, bodyEl, hintEl, closeBtn);
+    btnRow.append(hijackBtn, closeBtn);
+    root.append(titleEl, bodyEl, hintEl, btnRow);
 
     const entry: AdEntry = {
       kind: 'FAKE_AD_POPUP',
@@ -186,6 +194,14 @@ export class ScamOverlayRenderer {
       closeDodgeMax: Math.max(0, Math.floor(scam.closeDodgeMax)),
       dodgesUsed: 0,
     };
+    hijackBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.options.onCommand({
+        type: 'HIJACK_SCAM',
+        scamId: scam.scamId,
+        tick: this.currentTick,
+      });
+    });
     closeBtn.addEventListener('click', () => {
       this.handleAdClose(scam.scamId, entry);
     });

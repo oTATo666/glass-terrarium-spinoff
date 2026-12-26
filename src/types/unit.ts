@@ -71,7 +71,9 @@ export type StatusEffectType =
   | 'ANTI_GIMMICK'
   | 'READ_ONLY'
   | 'IFF_DISABLED'
-  | 'BUFF_HASTE';
+  | 'BUFF_HASTE'
+  | 'AD_BLINDED'
+  | 'STUNNED';
 
 /** 挂载在单位上的运行时状态 */
 export interface StatusEffectState {

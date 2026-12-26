@@ -90,6 +90,15 @@
         animation: cardBreath 2.4s ease-in-out infinite;
       }
 
+      .draft-card:hover {
+        filter: brightness(1.12);
+      }
+
+      .draft-card--dragging {
+        opacity: 0.9 !important;
+        box-shadow: 0 0 22px rgba(98, 230, 216, 0.55), 0 8px 20px rgba(0, 0, 0, 0.75) !important;
+      }
+
       .portrait-hud,
       .draft-card-tray,
       .scam-overlay,
@@ -152,19 +161,21 @@
         display: none;
       }
 
-      /* 窄竖屏（如 450x800）将调试台按钮对齐至顶部模式栏右侧，严禁压盖敌方血条边框 */
+      /* 窄竖屏（如 450x800）将调试台按钮精准置于敌方血条面板外部（0px 重叠），展开抽屉位于模式栏下方 */
       @media (max-width: 600px) {
         #debug-toggle {
-          top: 94px;
-          right: 14px;
-          padding: 2px 6px;
+          top: 98px;
+          right: 12px;
+          height: 22px;
+          line-height: 16px;
+          padding: 1px 6px;
           font-size: 9px;
           border-width: 2px;
         }
 
         #debug-drawer {
-          top: 120px;
-          right: 14px;
+          top: 126px;
+          right: 12px;
         }
       }
 

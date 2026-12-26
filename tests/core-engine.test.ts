@@ -755,9 +755,9 @@ describe('QA 精修回归测试（P0/P1/平衡与反制协作）', () => {
       ),
     ).toBe(true);
 
-    // 推进 20 ticks（1 秒）验证整数分频回能严格 +13
+    // 推进 20 ticks（1 秒）验证整数分频回能严格 +9
     for (let i = 0; i < 20; i += 1) engine.stepTick();
-    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(73);
+    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(69);
 
     // 触发高压应急增援（我方场上单位 >= 7 且 elapsed >= 60）
     const ctx = engine.getRuleContext();
@@ -777,5 +777,260 @@ describe('QA 精修回归测试（P0/P1/平衡与反制协作）', () => {
     expect(engine.getRenderSnapshot().hud.bossChapterBanner).not.toBeNull();
     for (let i = 0; i < 31; i += 1) engine.stepTick();
     expect(engine.getRenderSnapshot().hud.bossChapterBanner).toBeNull();
+  });
+});
+
+describe('8→9.5 五大玩法与视听质变回归测试', () => {
+  it('盲点机器人（每 7 ticks 轮点 3 卡槽）受 +9/s 回能与过热税压制，无法无伤平推', () => {
+    const engine = new BattleEngine({ seed: 5001 });
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    let maxOverheat = 0;
+    let slot = 0;
+    for (let i = 0; i < 800; i += 1) {
+      if (engine.getPhase() !== 'COMBAT') break;
+      if (i % 7 === 0) {
+        const cards = engine.getRenderSnapshot().hud.draftCards;
+        const card = cards[slot % cards.length];
+        slot += 1;
+        if (card) {
+          engine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: engine.tick });
+        }
+      }
+      engine.stepTick();
+      const overheat = engine.getRenderSnapshot().hud.deployOverheatStacks ?? 0;
+      if (overheat > maxOverheat) maxOverheat = overheat;
+    }
+    const endSnap = engine.getRenderSnapshot();
+    expect(maxOverheat).toBeGreaterThanOrEqual(1);
+    const sufferedDamage = endSnap.hud.player.hp < BASE_MAX_HP;
+    const lostRound = endSnap.hud.phase === 'ROUND_RESULT' && endSnap.settlement?.didWin === false;
+    expect(sufferedDamage || lostRound).toBe(true);
+  });
+
+  it('精准空投坐标 deployX/deployY 生效且越界坐标被安全钳制', () => {
+    const engine = new BattleEngine({ seed: 5002, scenario: 'PVP_STANDARD' });
+    const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
+
+    // 正常合法坐标
+    const card1 = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({
+      type: 'DEPLOY_CARD',
+      cardId: card1.cardId,
+      tick: engine.tick,
+      deployX: 2200,
+      deployY: 7200,
+    });
+    const deployed1 = engine.getRuleContext().getAliveEntities('PLAYER');
+    expect(deployed1.length).toBeGreaterThan(0);
+    const u1 = deployed1[0];
+    expect(Math.abs(u1.pos.x - 2200)).toBeLessThanOrEqual(600);
+    expect(Math.abs(u1.pos.y - 7200)).toBeLessThanOrEqual(600);
+
+    // 补满能量后测试越界钳制
+    for (let i = 0; i < 200; i += 1) engine.stepTick();
+    const card2 = engine.getRenderSnapshot().hud.draftCards[0];
+    const beforeIds = new Set(
+      engine.getRuleContext().getAliveEntities('PLAYER').map((e) => e.entityId),
+    );
+    engine.dispatchCommand({
+      type: 'DEPLOY_CARD',
+      cardId: card2.cardId,
+      tick: engine.tick,
+      deployX: -999,
+      deployY: 100,
+    });
+    const spawned2 = engine
+      .getRuleContext()
+      .getAliveEntities('PLAYER')
+      .filter((e) => !beforeIds.has(e.entityId));
+    expect(spawned2.length).toBeGreaterThan(0);
+    const u2 = spawned2[0];
+    // deployX/Y 被钳制到 [700, 8300] × [6400, 10200]；多单位散开偏移(-480)后仍受战场边界 [360, 8640] 约束
+    expect(u2.pos.x).toBeGreaterThanOrEqual(360);
+    expect(u2.pos.x).toBeLessThanOrEqual(1180);
+    expect(u2.pos.y).toBeGreaterThanOrEqual(6200);
+    expect(u2.pos.y).toBeLessThanOrEqual(7200);
+  });
+
+  it('反制概念赚费返能：A05 抹除敌方 C03 分身触发 ENERGY_REFUND(+18) 与 Hit-Stop', () => {
+    const engine = new BattleEngine({ seed: 5003, scenario: 'PVP_STANDARD' });
+    const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
+
+    // 先消耗一次卡牌能量，保证当前能量低于上限 100 便于观测 +18 返还
+    const cardSpend = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({
+      type: 'DEPLOY_CARD',
+      cardId: cardSpend.cardId,
+      tick: engine.tick,
+      deployX: 1200,
+      deployY: 10000,
+    });
+    const energyBeforeCounter = engine.getRenderSnapshot().hud.player.deployEnergy ?? 0;
+    expect(energyBeforeCounter).toBeLessThanOrEqual(82);
+
+    const ctx = engine.getRuleContext();
+    ctx.spawnUnit({ unitId: 'C03', faction: 'ENEMY', pos: { x: 4500, y: 7800 } });
+    ctx.spawnUnit({ unitId: 'A05', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
+
+    const snap = engine.getRenderSnapshot();
+    expect(snap.visualCues.some((cue) => cue.type === 'ENERGY_REFUND')).toBe(true);
+    expect(snap.hud.player.deployEnergy).toBe(Math.min(DEPLOY_ENERGY_MAX, energyBeforeCounter + 18));
+    expect(snap.hud.hitStopVisualTicks ?? 0).toBeGreaterThan(0);
+  });
+
+  it('反杀诈骗 HIJACK_SCAM：假广告反手砸脸致盲返能，血条互换盖章公证偷血且每波限 1 次', () => {
+    const engine = new BattleEngine({ seed: 5004, scenario: 'PVP_STANDARD' });
+    const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
+    const ctx = engine.getRuleContext();
+    const [enemy] = ctx.spawnUnit({ unitId: 'D01', faction: 'ENEMY', pos: { x: 4500, y: 6500 } });
+
+    // 1) 假广告转发给敌方
+    engine.debugTriggerScam('FAKE_AD_POPUP');
+    const adScam = engine
+      .getRenderSnapshot()
+      .hud.activeScams.find((s) => s.type === 'FAKE_AD_POPUP')!;
+    const energyBeforeAd = engine.getRenderSnapshot().hud.player.deployEnergy ?? 0;
+    engine.dispatchCommand({ type: 'HIJACK_SCAM', scamId: adScam.scamId, tick: engine.tick });
+
+    const afterAd = engine.getRenderSnapshot();
+    expect(afterAd.hud.activeScams.some((s) => s.scamId === adScam.scamId)).toBe(false);
+    expect(enemy.statuses.some((st) => st.type === 'AD_BLINDED')).toBe(true);
+    expect(afterAd.hud.player.deployEnergy).toBe(Math.min(DEPLOY_ENERGY_MAX, energyBeforeAd + 10));
+    expect(afterAd.visualCues.some((c) => c.type === 'SCAM_HIJACK_AD')).toBe(true);
+    expect(afterAd.hud.counterBannerText).toContain('反客为主');
+
+    // 2) 血条互换盖章公证偷血（每波限 1 次）
+    engine.applyBaseDamage('PLAYER', 200);
+    const playerHpBefore = engine.getRenderSnapshot().hud.player.hp;
+    const enemyHpBefore = engine.getRenderSnapshot().hud.enemy.hp;
+    engine.debugTriggerScam('HP_BAR_SWAP');
+    const swapSnap = engine.getRenderSnapshot();
+    expect(swapSnap.hud.hpSwapNotarizeAvailable).toBe(true);
+    const swapScamId = swapSnap.hud.hpSwapScamId!;
+    engine.dispatchCommand({ type: 'HIJACK_SCAM', scamId: swapScamId, tick: engine.tick });
+
+    const afterSwap = engine.getRenderSnapshot();
+    const expectedSteal = Math.max(50, Math.floor((enemyHpBefore * 1000) / 10000));
+    expect(afterSwap.hud.isHpSwapped).toBe(false);
+    expect(afterSwap.hud.enemy.hp).toBe(enemyHpBefore - expectedSteal);
+    expect(afterSwap.hud.player.hp).toBe(Math.min(BASE_MAX_HP, playerHpBefore + expectedSteal));
+    expect(afterSwap.hud.hpSwapNotarizeAvailable).toBe(false);
+
+    // 同一波再次触发互换不可再次公证
+    engine.debugTriggerScam('HP_BAR_SWAP');
+    expect(engine.getRenderSnapshot().hud.hpSwapNotarizeAvailable).toBe(false);
+  });
+
+  it('桌边禁忌道具 USE_DESK_TOOL：红笔划掉清诈骗沉默精英，透支借贷 +45 能量并锁能 80 ticks', () => {
+    const engine = new BattleEngine({ seed: 5005, scenario: 'PVP_STANDARD' });
+    const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
+    const ctx = engine.getRuleContext();
+
+    // 准备一个带 BUFF_HASTE 的精英敌人和 1 条假公告
+    const [elite] = ctx.spawnUnit({ unitId: 'D01', faction: 'ENEMY', pos: { x: 4500, y: 6000 } });
+    elite.tier = 'ELITE';
+    ctx.applyStatus(elite.entityId, {
+      type: 'BUFF_HASTE',
+      sourceEntityId: null,
+      expiresTick: engine.tick + 200,
+      value: 1,
+      stacks: 1,
+    });
+    engine.debugTriggerScam('FAKE_SYSTEM_ANNOUNCEMENT');
+
+    engine.dispatchCommand({ type: 'USE_DESK_TOOL', toolId: 'REDACTION', tick: engine.tick });
+    const afterRedact = engine.getRenderSnapshot();
+    expect(afterRedact.hud.activeScams).toHaveLength(0);
+    expect(elite.statuses.some((s) => s.type === 'BUFF_HASTE')).toBe(false);
+    expect(elite.statuses.some((s) => s.type === 'SILENCED')).toBe(true);
+    expect(afterRedact.visualCues.some((c) => c.type === 'REDACTION_SLASH')).toBe(true);
+    expect(
+      afterRedact.hud.deskTools?.find((t) => t.toolId === 'REDACTION')?.usesRemaining,
+    ).toBe(0);
+
+    // 先花光部分能量再透支借贷
+    const card = afterRedact.hud.draftCards[0];
+    engine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: engine.tick });
+    const beforeOverdraft = engine.getRenderSnapshot().hud.player.deployEnergy ?? 0;
+    expect(beforeOverdraft).toBeLessThanOrEqual(55);
+
+    engine.dispatchCommand({ type: 'USE_DESK_TOOL', toolId: 'OVERDRAFT', tick: engine.tick });
+    const afterOverdraft = engine.getRenderSnapshot();
+    expect(afterOverdraft.hud.player.deployEnergy).toBe(beforeOverdraft + 45);
+    expect(afterOverdraft.hud.energyLockTicks).toBe(80);
+    expect(
+      afterOverdraft.hud.deskTools?.find((t) => t.toolId === 'OVERDRAFT')?.usesRemaining,
+    ).toBe(0);
+
+    // 锁定期间推进 20 ticks 不自然回复能量
+    const lockedEnergy = afterOverdraft.hud.player.deployEnergy ?? 0;
+    for (let i = 0; i < 20; i += 1) engine.stepTick();
+    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(lockedEnergy);
+    expect(engine.getRenderSnapshot().hud.energyLockTicks).toBe(60);
+  });
+
+  it('Boss 幕间穹顶破窗追击：击碎 2 枚弱点触发 GLASS_SHATTER，提前震落 Boss 并眩晕 40 ticks', () => {
+    const engine = new BattleEngine({ seed: 5006 });
+    engine.startScenario('BOSS_LANDLADY');
+    const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
+
+    const [wall] = engine.getRuleContext().spawnUnit({
+      unitId: 'D01',
+      faction: 'PLAYER',
+      pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y - 1200 },
+    });
+    wall.maxHp = 999999;
+    wall.hp = 999999;
+    wall.attack = 0;
+    wall.moveSpeed = 0;
+
+    const boss = engine.getActiveBossState()!;
+    engine.getRuleContext().dispatchDamage(null, boss.entityId, 99999, ['DIRECT'], 0);
+    expect(boss.stageState).toBe('RETREATING');
+
+    // 推进至 INTERMISSION 并压制非 Boss 敌人攻击，防止测试期间基地被偷
+    for (let i = 0; i < 25 && boss.stageState !== 'INTERMISSION'; i += 1) {
+      for (const e of engine.getRuleContext().getAliveEntities('ENEMY')) {
+        if (e.tier !== 'BOSS') e.attack = 0;
+      }
+      engine.stepTick();
+    }
+    expect(boss.stageState).toBe('INTERMISSION');
+    const wps = engine.getRenderSnapshot().hud.domeWeakpoints ?? [];
+    expect(wps).toHaveLength(2);
+    expect(wps.every((w) => !w.cracked)).toBe(true);
+
+    // 击碎全部 2 枚弱点
+    engine.dispatchCommand({
+      type: 'CRACK_DOME_WEAKPOINT',
+      weakpointId: wps[0].weakpointId,
+      tick: engine.tick,
+    });
+    engine.dispatchCommand({
+      type: 'CRACK_DOME_WEAKPOINT',
+      weakpointId: wps[1].weakpointId,
+      tick: engine.tick,
+    });
+    const afterCrack = engine.getRenderSnapshot();
+    expect(afterCrack.visualCues.filter((c) => c.type === 'GLASS_SHATTER')).toHaveLength(2);
+    expect(boss.intermissionTicksRemaining).toBe(0);
+
+    // 推进至 RETURNING → ENGAGED，验证 Boss 进入 40 ticks 破防眩晕
+    for (let i = 0; i < 40 && boss.stageState !== 'ENGAGED'; i += 1) {
+      for (const e of engine.getRuleContext().getAliveEntities('ENEMY')) {
+        if (e.tier !== 'BOSS') e.attack = 0;
+      }
+      engine.stepTick();
+    }
+    expect(boss.stageState).toBe('ENGAGED');
+    const bossEntity = engine.getRuleContext().getEntity(boss.entityId)!;
+    const stunStatus = bossEntity.statuses.find((s) => s.type === 'STUNNED');
+    expect(stunStatus).toBeDefined();
+    expect((stunStatus?.expiresTick ?? 0) - engine.tick).toBeGreaterThanOrEqual(38);
   });
 });

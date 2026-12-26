@@ -1,4 +1,5 @@
 import type {
+  DomeWeakpointView,
   EntityRenderItem,
   IRendererBridge,
   PlayerCommand,
@@ -7,9 +8,18 @@ import type {
   VisualCueEvent,
   ZoneState,
 } from '@/types';
-import { COORD_SCALE, STAGE_HEIGHT, STAGE_WIDTH } from '@/types';
+import {
+  COORD_SCALE,
+  DEPLOY_ZONE_MAX_X,
+  DEPLOY_ZONE_MAX_Y,
+  DEPLOY_ZONE_MIN_X,
+  DEPLOY_ZONE_MIN_Y,
+  STAGE_HEIGHT,
+  STAGE_WIDTH,
+} from '@/types';
 import { ENEMY_BASE_POS, PLAYER_BASE_POS } from '@/core';
 import { drawBossArt, drawBossDomeSilhouette, drawCharacterArt } from './art';
+import { soundSynth } from './audio';
 import {
   DraftCardTray,
   PIXEL_FONT_FAMILY,
@@ -18,6 +28,7 @@ import {
   ScamOverlayRenderer,
   SettlementModal,
 } from './components';
+import type { DragDropPreview } from './components/DraftCardTray';
 
 const ZONE_STYLES: Readonly<
   Record<ZoneState['type'], { fill: string; stroke: string; label: string }>
@@ -69,7 +80,13 @@ const ZONE_STYLES: Readonly<
   },
 };
 
-/** 确定性荧光尘埃种子表（28 颗，无随机） */
+const PREVIEW_RADIUS_MAP: Readonly<Record<string, number>> = {
+  A05: 2600,
+  B04: 2600,
+  C02: 1200,
+  A01: 1800,
+};
+
 const MOTE_SEEDS: readonly { x: number; y: number; r: number; speed: number; phase: number }[] =
   Array.from({ length: 28 }, (_, i) => ({
     x: ((i * 197 + 83) % 860) + 20,
@@ -80,8 +97,11 @@ const MOTE_SEEDS: readonly { x: number; y: number; r: number; speed: number; pha
   }));
 
 /**
- * 精致 2D 粗描边怪谈渲染桥接层（Canvas 2D 矢量分层 + 深邃琉璃温室 + 立体琉璃祭坛）。
- * 全程平滑抗锯齿精绘、确定性 tick 驱动、保留防重叠飘字队列与 D02 空降标注。
+ * 精致 2D 粗描边怪谈渲染桥接层：
+ * - 深邃午夜靛紫玻璃温室 + 立体琉璃祭坛基地；
+ * - Boss 幕间穹顶剪影 + 可点击「破窗追击」弱点裂隙；
+ * - 拖拽空投实时落点光圈与兵种作用半径预览；
+ * - 假广告糊脸「广告加载中 99%」贴纸、红笔删除线、碎玻璃飞溅、3 帧视觉顿帧与程序化音效联动。
  */
 export class WebCanvasRenderer implements IRendererBridge {
   private readonly canvas: HTMLCanvasElement;
@@ -89,6 +109,12 @@ export class WebCanvasRenderer implements IRendererBridge {
   private readonly hudRoot: HTMLElement;
   private commandSink: ((cmd: PlayerCommand) => void) | null = null;
   private latestSnapshot: RenderSnapshot | null = null;
+  private dragPreview: DragDropPreview | null = null;
+  private lastProcessedCueId = 0;
+  private comboCounter = 0;
+  private lastComboTick = -999;
+  private prevFakeAdActive = false;
+  private prevBossCutinText: string | null = null;
 
   private hud: PortraitHud | null = null;
   private draftTray: DraftCardTray | null = null;
@@ -97,6 +123,7 @@ export class WebCanvasRenderer implements IRendererBridge {
 
   private readonly handleCanvasClick = (event: MouseEvent): void => {
     if (!this.commandSink || !this.latestSnapshot) return;
+    soundSynth.unlock();
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
@@ -105,6 +132,24 @@ export class WebCanvasRenderer implements IRendererBridge {
     const logicalX = stageX * COORD_SCALE;
     const logicalY = stageY * COORD_SCALE;
 
+    // 1) 优先检测 Boss 幕间穹顶弱点点击（破窗追击）
+    const weakpoints = this.latestSnapshot.hud.domeWeakpoints ?? [];
+    for (const wp of weakpoints) {
+      if (wp.cracked) continue;
+      const dx = logicalX - wp.pos.x;
+      const dy = logicalY - wp.pos.y;
+      if (dx * dx + dy * dy <= 850 * 850) {
+        soundSynth.playGlassShatter();
+        this.commandSink({
+          type: 'CRACK_DOME_WEAKPOINT',
+          weakpointId: wp.weakpointId,
+          tick: this.latestSnapshot.tick,
+        });
+        return;
+      }
+    }
+
+    // 2) 检测战场边缘化身点击
     for (const entity of this.latestSnapshot.entities) {
       if (entity.layer !== 'BATTLEFIELD') continue;
       const dx = logicalX - entity.pos.x;
@@ -131,16 +176,38 @@ export class WebCanvasRenderer implements IRendererBridge {
     this.hudRoot = hudRoot;
   }
 
+  unlockAudio(): void {
+    soundSynth.unlock();
+  }
+
+  setDragPreview(preview: DragDropPreview | null): void {
+    this.dragPreview = preview;
+    if (this.latestSnapshot) {
+      this.drawBattlefield(this.latestSnapshot);
+    }
+  }
+
   mount(commandSink: (cmd: PlayerCommand) => void): void {
     this.unmount();
     this.commandSink = commandSink;
 
     const forward = (cmd: PlayerCommand): void => {
+      soundSynth.unlock();
       this.commandSink?.(cmd);
     };
 
-    const hud = new PortraitHud({ onCommand: forward });
-    const draftTray = new DraftCardTray({ onCommand: forward });
+    const hud = new PortraitHud({
+      onCommand: forward,
+      onToggleMute: () => soundSynth.toggleMute(),
+    });
+    const draftTray = new DraftCardTray({
+      onCommand: forward,
+      onDragPreview: (preview) => this.setDragPreview(preview),
+      onCardHover: () => {
+        soundSynth.unlock();
+        soundSynth.playCardHover();
+      },
+    });
     const resolveAnchor = (slot: UiAnchorSlot): HTMLElement | null =>
       hud.getAnchorElement(slot) ?? draftTray.getAnchorElement(slot);
     const scamOverlay = new ScamOverlayRenderer({ onCommand: forward, resolveAnchor });
@@ -163,6 +230,7 @@ export class WebCanvasRenderer implements IRendererBridge {
   render(snapshot: RenderSnapshot): void {
     this.latestSnapshot = snapshot;
     this.ctx.imageSmoothingEnabled = true;
+    this.processAudioCues(snapshot);
     this.drawBattlefield(snapshot);
 
     this.hud?.render(snapshot.hud);
@@ -184,22 +252,73 @@ export class WebCanvasRenderer implements IRendererBridge {
     this.commandSink = null;
   }
 
+  private processAudioCues(snapshot: RenderSnapshot): void {
+    const tick = snapshot.tick;
+    if (tick === 0) {
+      this.lastProcessedCueId = 0;
+      this.comboCounter = 0;
+    }
+
+    const fakeAdNow = snapshot.hud.activeScams.some((scam) => scam.type === 'FAKE_AD_POPUP');
+    if (fakeAdNow && !this.prevFakeAdActive) {
+      soundSynth.playFakeAdGlitch();
+    }
+    this.prevFakeAdActive = fakeAdNow;
+
+    const cutinNow = snapshot.hud.bossCutinText ?? null;
+    if (cutinNow && cutinNow !== this.prevBossCutinText) {
+      if (snapshot.hud.bossId === 'BOSS_LANDLADY') {
+        soundSynth.playLandladySnip();
+      } else if (snapshot.hud.bossId === 'BOSS_HIVE') {
+        soundSynth.playHivePulse();
+      }
+    }
+    this.prevBossCutinText = cutinNow;
+
+    for (const cue of snapshot.visualCues) {
+      if (cue.cueId <= this.lastProcessedCueId) continue;
+      this.lastProcessedCueId = cue.cueId;
+      if (cue.type === 'PLAYER_DROP') {
+        soundSynth.playDropBeam();
+      } else if (cue.type === 'GLASS_SHATTER') {
+        soundSynth.playGlassShatter();
+      } else if (cue.type === 'REDACTION_SLASH') {
+        soundSynth.playRedactionSlash();
+      } else if (cue.type === 'COUNTER_BANNER') {
+        if (tick - this.lastComboTick <= 80) {
+          this.comboCounter += 1;
+        } else {
+          this.comboCounter = 0;
+        }
+        this.lastComboTick = tick;
+        soundSynth.playCounterCombo(this.comboCounter);
+      }
+    }
+  }
+
   private drawBattlefield(snapshot: RenderSnapshot): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
-    // 确定性微震屏（基于逻辑 tick）
+    // 确定性微震屏 + 纯视觉 3 帧 Hit-Stop 轻缩放冲击
     const shakeTicks = snapshot.hud.screenShakeTicks ?? 0;
+    const hitStopTicks = snapshot.hud.hitStopVisualTicks ?? 0;
     const shakeX =
       shakeTicks > 0 ? (snapshot.tick % 2 === 0 ? 1 : -1) * Math.min(6, shakeTicks) : 0;
     const shakeY =
       shakeTicks > 0 ? (snapshot.tick % 3 === 0 ? -1 : 1) * Math.min(5, shakeTicks) : 0;
+
     ctx.save();
+    if (hitStopTicks > 0) {
+      ctx.translate(STAGE_WIDTH / 2, STAGE_HEIGHT / 2);
+      ctx.scale(1.014, 1.014);
+      ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
+    }
     if (shakeX !== 0 || shakeY !== 0) {
       ctx.translate(shakeX, shakeY);
     }
 
-    // 1) 深邃午夜靛紫温室背景
+    // 1) 深邃午夜靛紫温室背景（含下移清晰可见的穹顶剪影）
     this.drawGreenhouseBackdrop(snapshot);
 
     // 2) 战场功能性地面区域
@@ -207,11 +326,16 @@ export class WebCanvasRenderer implements IRendererBridge {
       this.drawZone(zone, snapshot.tick);
     }
 
-    // 3) 双方立体琉璃祭坛基地
+    // 3) 拖拽空投实时落点光圈 + 兵种作用半径预览
+    if (this.dragPreview) {
+      this.drawDragPreview(this.dragPreview, snapshot.tick);
+    }
+
+    // 4) 双方立体琉璃祭坛基地
     this.drawGlassAltarBase('ENEMY', snapshot);
     this.drawGlassAltarBase('PLAYER', snapshot);
 
-    // 4) 战场 2D 精绘单位与 Boss（按 y 排序营造纵深）
+    // 5) 战场 2D 精绘单位与 Boss（按 y 排序营造纵深）
     const fieldEntities = snapshot.entities
       .filter((entity) => entity.layer === 'BATTLEFIELD')
       .slice()
@@ -221,20 +345,50 @@ export class WebCanvasRenderer implements IRendererBridge {
       this.drawEntity(entity, snapshot.tick);
     }
 
-    // 5) 冲击波、空投/裂隙特效 + 防重叠合并飘字队列
+    // 6) Boss 幕间可点击穹顶裂隙弱点（破窗追击）
+    const weakpoints = snapshot.hud.domeWeakpoints ?? [];
+    for (const wp of weakpoints) {
+      if (!wp.cracked) {
+        this.drawDomeWeakpoint(wp, snapshot.tick);
+      }
+    }
+
+    // 7) 冲击波、空投/裂隙/碎玻璃特效 + 防重叠合并飘字队列
     const textCues: VisualCueEvent[] = [];
     for (const cue of snapshot.visualCues) {
       if (cue.type === 'COUNTER_BANNER') continue;
-      if (cue.type === 'BASE_PULSE' || cue.type === 'PLAYER_DROP' || cue.type === 'ENEMY_RIFT') {
+      if (
+        cue.type === 'BASE_PULSE' ||
+        cue.type === 'PLAYER_DROP' ||
+        cue.type === 'ENEMY_RIFT' ||
+        cue.type === 'GLASS_SHATTER'
+      ) {
         this.drawVisualCue(cue, snapshot.tick);
         if (cue.type === 'BASE_PULSE' && cue.text) {
           textCues.push(cue);
         }
+      } else if (cue.type === 'REDACTION_SLASH') {
+        continue;
       } else if (cue.text) {
         textCues.push(cue);
       }
     }
     this.drawMergedFloatingTexts(textCues, snapshot.tick);
+
+    // 8) 红笔划掉斜向粗红墨水删除线特效
+    const slashTicks = snapshot.hud.redactionSlashTicks ?? 0;
+    if (slashTicks > 0) {
+      this.drawRedactionSlash(slashTicks);
+    }
+
+    // 9) Hit-Stop 边缘金青琉璃闪光
+    if (hitStopTicks > 0) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 209, 102, ${(0.22 * hitStopTicks).toFixed(2)})`;
+      ctx.lineWidth = 22;
+      ctx.strokeRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+      ctx.restore();
+    }
 
     ctx.restore();
   }
@@ -253,14 +407,14 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
     // 穹顶冷月光晕
-    const moonGlow = ctx.createRadialGradient(450, 210, 20, 450, 260, 420);
-    moonGlow.addColorStop(0, 'rgba(130, 232, 245, 0.22)');
-    moonGlow.addColorStop(0.45, 'rgba(109, 75, 214, 0.12)');
+    const moonGlow = ctx.createRadialGradient(450, 290, 20, 450, 320, 420);
+    moonGlow.addColorStop(0, 'rgba(130, 232, 245, 0.24)');
+    moonGlow.addColorStop(0.45, 'rgba(109, 75, 214, 0.14)');
     moonGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = moonGlow;
-    ctx.fillRect(0, 0, STAGE_WIDTH, 680);
+    ctx.fillRect(0, 0, STAGE_WIDTH, 720);
 
-    // 幕间撤退期间：在穹顶玻璃后方渲染巨型 Boss 暗影剪影 + 发光双瞳
+    // 幕间撤退期间：下移至顶部 Boss 面板正下方开阔玻璃穹顶区（清晰可见）
     const stageState = snapshot.hud.bossStageState;
     if (
       snapshot.hud.bossId &&
@@ -270,7 +424,7 @@ export class WebCanvasRenderer implements IRendererBridge {
         ctx,
         snapshot.hud.bossId,
         STAGE_WIDTH / 2,
-        290,
+        335,
         snapshot.hud.bossPhaseIndex ?? 1,
         tick,
       );
@@ -313,7 +467,7 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
     ctx.restore();
 
-    // 精致透视琉璃地砖网格（主战场 240 ~ 1110）
+    // 精致透视琉璃地砖网格
     ctx.save();
     ctx.strokeStyle = 'rgba(98, 230, 216, 0.11)';
     ctx.lineWidth = 1.6;
@@ -380,6 +534,115 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.restore();
   }
 
+  private drawDragPreview(preview: DragDropPreview, tick: number): void {
+    const ctx = this.ctx;
+    const minX = DEPLOY_ZONE_MIN_X / COORD_SCALE;
+    const maxX = DEPLOY_ZONE_MAX_X / COORD_SCALE;
+    const minY = DEPLOY_ZONE_MIN_Y / COORD_SCALE;
+    const maxY = DEPLOY_ZONE_MAX_Y / COORD_SCALE;
+    const clampedX = Math.max(DEPLOY_ZONE_MIN_X, Math.min(DEPLOY_ZONE_MAX_X, preview.logicalX));
+    const clampedY = Math.max(DEPLOY_ZONE_MIN_Y, Math.min(DEPLOY_ZONE_MAX_Y, preview.logicalY));
+    const cx = clampedX / COORD_SCALE;
+    const cy = clampedY / COORD_SCALE;
+    const auraRadius = (PREVIEW_RADIUS_MAP[preview.unitId] ?? 600) / COORD_SCALE;
+
+    ctx.save();
+    // 合法空投区域边界框
+    ctx.fillStyle = 'rgba(98, 230, 216, 0.06)';
+    ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+    ctx.strokeStyle = 'rgba(98, 230, 216, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(minX, minY, maxX - minX, maxY - minY);
+
+    // 兵种作用半径预览圈
+    ctx.fillStyle = 'rgba(98, 230, 216, 0.14)';
+    ctx.strokeStyle = C.cyan;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 中心落点靶心
+    ctx.setLineDash([]);
+    ctx.strokeStyle = C.gold;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24 + Math.sin(tick * 0.25) * 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = `bold 15px ${PIXEL_FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.gold;
+    ctx.fillText('松手精准空投', cx, cy - 34);
+    ctx.restore();
+  }
+
+  private drawDomeWeakpoint(wp: DomeWeakpointView, tick: number): void {
+    const ctx = this.ctx;
+    const cx = wp.pos.x / COORD_SCALE;
+    const cy = wp.pos.y / COORD_SCALE;
+    const pulse = 1 + Math.sin(tick * 0.24) * 0.14;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(pulse, pulse);
+
+    const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 56);
+    glow.addColorStop(0, 'rgba(255, 209, 102, 0.92)');
+    glow.addColorStop(0.55, 'rgba(255, 46, 85, 0.45)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 裂隙十字靶心
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = C.gold;
+    ctx.beginPath();
+    ctx.moveTo(-36, 0);
+    ctx.lineTo(36, 0);
+    ctx.moveTo(0, -36);
+    ctx.lineTo(0, 36);
+    ctx.stroke();
+
+    ctx.font = `bold 13px ${PIXEL_FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.bgDeep;
+    ctx.fillText('点击震碎', 1, 44);
+    ctx.fillStyle = C.gold;
+    ctx.fillText('点击震碎', 0, 43);
+    ctx.restore();
+  }
+
+  private drawRedactionSlash(slashTicks: number): void {
+    const ctx = this.ctx;
+    const progress = 1 - Math.max(0, Math.min(1, slashTicks / 24));
+    const endX = STAGE_WIDTH * Math.min(1, progress * 1.9);
+    const endY = 260 + (endX / STAGE_WIDTH) * 760;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 32, 68, 0.92)';
+    ctx.lineWidth = 26;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(20, 260);
+    ctx.lineTo(Math.max(40, endX), endY);
+    ctx.stroke();
+    ctx.strokeStyle = '#14040a';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(20, 260);
+    ctx.lineTo(Math.max(40, endX), endY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawGlassAltarBase(side: 'PLAYER' | 'ENEMY', snapshot: RenderSnapshot): void {
     const ctx = this.ctx;
     const pos = side === 'PLAYER' ? PLAYER_BASE_POS : ENEMY_BASE_POS;
@@ -397,7 +660,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // 祭坛投影
     const shadow = ctx.createRadialGradient(0, 28, 10, 0, 28, 96);
     shadow.addColorStop(0, 'rgba(6, 4, 14, 0.7)');
     shadow.addColorStop(1, 'rgba(6, 4, 14, 0)');
@@ -406,7 +668,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.ellipse(0, 28, 96, 30, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 应急脉冲旋转护盾环
     if (pulseReady || pulseFlash) {
       ctx.save();
       ctx.translate(0, 12);
@@ -421,7 +682,6 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.restore();
     }
 
-    // 多阶八角琉璃底座
     for (let layer = 0; layer < 2; layer += 1) {
       const rx = 68 - layer * 16;
       const ry = 26 - layer * 7;
@@ -443,7 +703,6 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.stroke();
     }
 
-    // 悬浮水晶核心
     ctx.save();
     ctx.translate(0, -18 + floatY);
     const coreGlow = ctx.createRadialGradient(0, 0, 4, 0, 0, 56);
@@ -472,7 +731,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.fill();
     ctx.stroke();
 
-    // 随血量出现的渐进发光裂纹
     if (ratio < 0.7) {
       ctx.strokeStyle = C.gold;
       ctx.lineWidth = 2.2;
@@ -493,7 +751,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
     ctx.restore();
 
-    // 精致基地血条
     const barW = 120;
     const barY = isPlayer ? 54 : -68;
     ctx.fillStyle = 'rgba(7, 6, 15, 0.9)';
@@ -533,9 +790,9 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.setLineDash([]);
 
     ctx.fillStyle = style.stroke;
-    ctx.font = `bold 17px ${PIXEL_FONT_FAMILY}`;
+    ctx.font = `bold 16px ${PIXEL_FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText(style.label, cx, cy - r + 22);
+    ctx.fillText(style.label, cx, cy - r + 20);
     ctx.restore();
   }
 
@@ -545,7 +802,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     const cy = entity.pos.y / COORD_SCALE;
     const isBoss = entity.unitId.startsWith('BOSS_');
 
-    // Boss 幕间期间彻底离开主战场（改为穹顶剪影）
     if (isBoss && entity.bossStageState === 'INTERMISSION') {
       return;
     }
@@ -559,7 +815,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     if (isBoss) {
       const stage = entity.bossStageState ?? 'ENGAGED';
       if (stage === 'RETURNING') {
-        // 进化返场光柱
         const beam = ctx.createLinearGradient(cx, 0, cx, cy + 80);
         beam.addColorStop(0, 'rgba(255, 209, 102, 0.36)');
         beam.addColorStop(1, 'rgba(255, 46, 85, 0)');
@@ -575,7 +830,6 @@ export class WebCanvasRenderer implements IRendererBridge {
         alpha: stage === 'RETREATING' ? 0.55 : 1,
       });
 
-      // 无坐标态紫青故障虚线框
       if (entity.isUncoordinated) {
         ctx.strokeStyle = tick % 8 < 4 ? C.purple : C.cyan;
         ctx.lineWidth = 4;
@@ -583,6 +837,7 @@ export class WebCanvasRenderer implements IRendererBridge {
         ctx.strokeRect(cx - 94, cy - 94, 188, 188);
         ctx.setLineDash([]);
       }
+      this.drawStatusStickers(entity, cx, cy - 102, tick);
       ctx.restore();
       return;
     }
@@ -590,7 +845,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     const drawScale =
       entity.unitId === 'D01' ? 1.48 : entity.unitId === 'D01_MINION' ? 0.88 : 1.18;
 
-    // 阵营脚底薄环
     ctx.save();
     ctx.translate(cx, cy + 24 * drawScale);
     ctx.scale(1, 0.36);
@@ -612,7 +866,6 @@ export class WebCanvasRenderer implements IRendererBridge {
       alpha: entity.lifecycle === 'REVIVING' ? 0.65 : 1,
     });
 
-    // 灵魂锚点徽标
     if (entity.isSoulAnchored) {
       ctx.fillStyle = C.purple;
       ctx.strokeStyle = C.gold;
@@ -623,7 +876,6 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.stroke();
     }
 
-    // 合体 ×10 金角标
     if (entity.stackCount > 1) {
       const bx = cx + 18;
       const by = cy - 52;
@@ -639,7 +891,6 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.fillText(`×${entity.stackCount}`, bx + 22, by + 12);
     }
 
-    // 精致炼金双层血条
     const barW = 54;
     const barH = 7;
     const ratio = entity.maxHp > 0 ? Math.max(0, Math.min(1, entity.hp / entity.maxHp)) : 0;
@@ -652,7 +903,41 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.fillStyle = isPlayer ? C.cyan : C.crimson;
     ctx.fillRect(cx - barW / 2, barY, Math.round(barW * ratio), barH);
 
+    this.drawStatusStickers(entity, cx, barY - 22, tick);
+
     ctx.restore();
+  }
+
+  private drawStatusStickers(entity: EntityRenderItem, cx: number, topY: number, tick: number): void {
+    const ctx = this.ctx;
+    if (entity.isAdBlinded) {
+      const w = 132;
+      const h = 24;
+      ctx.save();
+      ctx.fillStyle = '#fff5f7';
+      ctx.fillRect(cx - w / 2, topY - h / 2, w, h);
+      ctx.strokeStyle = C.crimson;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(cx - w / 2, topY - h / 2, w, h);
+      ctx.font = `bold 12px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8f1630';
+      ctx.fillText('广告加载中 99%', cx, topY + 1);
+      ctx.restore();
+    }
+    if (entity.isStunned) {
+      ctx.save();
+      ctx.translate(cx, topY - (entity.isAdBlinded ? 24 : 0));
+      for (let i = 0; i < 3; i += 1) {
+        const a = tick * 0.24 + (i * Math.PI * 2) / 3;
+        ctx.fillStyle = C.gold;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 20, Math.sin(a) * 6, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   private drawMergedFloatingTexts(cues: readonly VisualCueEvent[], currentTick: number): void {
@@ -699,14 +984,25 @@ export class WebCanvasRenderer implements IRendererBridge {
       }
     }
 
-    const sorted = Array.from(buckets.values())
-      .sort((a, b) => b.priority - a.priority || b.tick - a.tick)
-      .slice(0, 10);
+    // 限制普通伤害数字最多 4 条，整体上限 10 条，告别糊成一团
+    const allSorted = Array.from(buckets.values()).sort(
+      (a, b) => b.priority - a.priority || b.tick - a.tick,
+    );
+    const filtered: MergedItem[] = [];
+    let hitCount = 0;
+    for (const item of allSorted) {
+      if (item.type === 'HIT_FLASH') {
+        if (hitCount >= 4) continue;
+        hitCount += 1;
+      }
+      filtered.push(item);
+      if (filtered.length >= 10) break;
+    }
 
     const placed: { x: number; y: number }[] = [];
     const ctx = this.ctx;
 
-    for (const item of sorted) {
+    for (const item of filtered) {
       const age = currentTick - item.tick;
       const duration = Math.max(1, item.durationTicks);
       const progress = Math.max(0, Math.min(1, age / duration));
@@ -715,10 +1011,10 @@ export class WebCanvasRenderer implements IRendererBridge {
 
       for (let attempt = 0; attempt < 6; attempt += 1) {
         const collides = placed.some(
-          (pos) => Math.abs(pos.x - item.cx) < 130 && Math.abs(pos.y - ty) < 26,
+          (pos) => Math.abs(pos.x - item.cx) < 120 && Math.abs(pos.y - ty) < 22,
         );
         if (!collides) break;
-        ty -= 28;
+        ty -= 24;
       }
       placed.push({ x: item.cx, y: ty });
 
@@ -726,16 +1022,19 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.font =
-        item.type === 'COSMIC_PENALTY' ||
-        item.type === 'REDLINE_WARNING' ||
-        item.type === 'BASE_PULSE'
-          ? `bold 23px ${PIXEL_FONT_FAMILY}`
-          : `bold 19px ${PIXEL_FONT_FAMILY}`;
+        item.type === 'HIT_FLASH'
+          ? `bold 14px ${PIXEL_FONT_FAMILY}`
+          : item.type === 'ENERGY_REFUND' ||
+              item.type === 'COSMIC_PENALTY' ||
+              item.type === 'REDLINE_WARNING' ||
+              item.type === 'BASE_PULSE'
+            ? `bold 21px ${PIXEL_FONT_FAMILY}`
+            : `bold 17px ${PIXEL_FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.fillStyle = C.bgDeep;
-      ctx.fillText(label, item.cx + 2, ty + 2);
+      ctx.fillText(label, item.cx + 1.5, ty + 1.5);
       ctx.fillStyle =
-        item.type === 'ANCHOR_CHAIN' || item.type === 'BASE_PULSE'
+        item.type === 'ANCHOR_CHAIN' || item.type === 'BASE_PULSE' || item.type === 'ENERGY_REFUND'
           ? C.gold
           : item.type === 'POSSESSION_SWAP'
             ? '#8dff5c'
@@ -795,6 +1094,29 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.textAlign = 'center';
       ctx.fillStyle = C.cyan;
       ctx.fillText('空投部署', cx, cy - 40 - age);
+      ctx.restore();
+    }
+
+    if (cue.type === 'GLASS_SHATTER') {
+      const alpha = Math.max(0, 1 - progress);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI * 2) / 8 + 0.3;
+        const dist = 16 + progress * (95 + (i % 3) * 28);
+        const sx = cx + Math.cos(a) * dist;
+        const sy = cy + Math.sin(a) * dist + progress * progress * 55;
+        ctx.fillStyle = i % 2 === 0 ? '#d8ffff' : C.gold;
+        ctx.strokeStyle = '#090612';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 10);
+        ctx.lineTo(sx + 8, sy + 6);
+        ctx.lineTo(sx - 7, sy + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
 

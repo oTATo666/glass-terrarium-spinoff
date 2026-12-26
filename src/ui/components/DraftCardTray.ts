@@ -1,7 +1,18 @@
 import type { CardOption, HudViewModel, PlayerCommand, UiAnchorSlot } from '@/types';
-import { REFRESH_DRAFT_ENERGY_COST } from '@/types';
+import {
+  DEPLOY_OVERHEAT_TAX_PER_STACK,
+  LOGICAL_HEIGHT,
+  LOGICAL_WIDTH,
+  REFRESH_DRAFT_ENERGY_COST,
+} from '@/types';
 import { createCharacterPortraitCanvas } from '../art';
 import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
+
+export interface DragDropPreview {
+  readonly unitId: string;
+  readonly logicalX: number;
+  readonly logicalY: number;
+}
 
 const SERIES_FRAME_COLORS: Readonly<Record<string, { border: string; glow: string; bg: string }>> = {
   A: { border: '#62e6d8', glow: 'rgba(98,230,216,0.28)', bg: 'linear-gradient(165deg,#182c42 0%,#0e1428 100%)' },
@@ -13,6 +24,8 @@ const SERIES_FRAME_COLORS: Readonly<Record<string, { border: string; glow: strin
 
 export interface DraftCardTrayOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
+  readonly onDragPreview?: (preview: DragDropPreview | null) => void;
+  readonly onCardHover?: () => void;
 }
 
 const SLOT_ANCHORS: readonly UiAnchorSlot[] = ['CARD_SLOT_0', 'CARD_SLOT_1', 'CARD_SLOT_2'];
@@ -66,6 +79,8 @@ function toPercentString(norm: number): string {
 export class DraftCardTray {
   readonly element: HTMLDivElement;
   private readonly onCommand: (cmd: PlayerCommand) => void;
+  private readonly onDragPreview: ((preview: DragDropPreview | null) => void) | null;
+  private readonly onCardHover: (() => void) | null;
   private readonly anchors = new Map<UiAnchorSlot, HTMLElement>();
   private readonly cardNodes = new Map<string, CardNode>();
   private readonly cardLayer: HTMLDivElement;
@@ -76,6 +91,8 @@ export class DraftCardTray {
 
   constructor(options: DraftCardTrayOptions) {
     this.onCommand = options.onCommand;
+    this.onDragPreview = options.onDragPreview ?? null;
+    this.onCardHover = options.onCardHover ?? null;
     this.element = createEl(
       'div',
       `position:absolute;inset:0;pointer-events:none;font-family:${PIXEL_FONT_FAMILY};color:${C.text};`,
@@ -233,7 +250,64 @@ export class DraftCardTray {
     );
 
     root.append(portraitRow, titleEl, subtitleEl, metaEl, dodgeEl, blackoutMaskEl);
-    root.addEventListener('click', () => {
+    root.addEventListener('pointerenter', () => {
+      this.onCardHover?.();
+    });
+
+    let pointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let isDragging = false;
+
+    const toLogical = (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const rect = this.element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        x: Math.round(((clientX - rect.left) / rect.width) * LOGICAL_WIDTH),
+        y: Math.round(((clientY - rect.top) / rect.height) * LOGICAL_HEIGHT),
+      };
+    };
+
+    root.addEventListener('pointerdown', (ev) => {
+      const hud = this.latestHud;
+      if (!hud) return;
+      if (hud.phase !== 'DRAFT' && hud.phase !== 'COMBAT' && hud.phase !== 'PREP') return;
+      pointerId = ev.pointerId;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      isDragging = false;
+      try {
+        root.setPointerCapture(ev.pointerId);
+      } catch {
+        // 忽略合成事件不支持 capture 的情况
+      }
+    });
+
+    root.addEventListener('pointermove', (ev) => {
+      if (pointerId !== ev.pointerId) return;
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (dist > 14 && card.unitId) {
+        isDragging = true;
+        root.classList.add('draft-card--dragging');
+        const logical = toLogical(ev.clientX, ev.clientY);
+        if (logical) {
+          this.onDragPreview?.({
+            unitId: card.unitId,
+            logicalX: logical.x,
+            logicalY: logical.y,
+          });
+        }
+      }
+    });
+
+    const finishPointer = (ev: PointerEvent): void => {
+      if (pointerId !== ev.pointerId) return;
+      const wasDragging = isDragging;
+      pointerId = null;
+      isDragging = false;
+      root.classList.remove('draft-card--dragging');
+      this.onDragPreview?.(null);
+
       const hud = this.latestHud;
       if (!hud) return;
       if (hud.phase === 'DRAFT') {
@@ -242,8 +316,22 @@ export class DraftCardTray {
         (hud.phase === 'COMBAT' || hud.phase === 'PREP') &&
         hud.realTimeDeployEnabled === true
       ) {
-        this.onCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: hud.tick });
+        const logical = wasDragging ? toLogical(ev.clientX, ev.clientY) : null;
+        this.onCommand({
+          type: 'DEPLOY_CARD',
+          cardId: card.cardId,
+          tick: hud.tick,
+          ...(logical ? { deployX: logical.x, deployY: logical.y } : {}),
+        });
       }
+    };
+
+    root.addEventListener('pointerup', finishPointer);
+    root.addEventListener('pointercancel', () => {
+      pointerId = null;
+      isDragging = false;
+      root.classList.remove('draft-card--dragging');
+      this.onDragPreview?.(null);
     });
     return { root, iconWrap, titleEl, costBadgeEl, subtitleEl, metaEl, dodgeEl, blackoutMaskEl };
   }
@@ -259,10 +347,14 @@ export class DraftCardTray {
     setText(node.subtitleEl, card.subtitle);
     setText(node.metaEl, this.formatCardMeta(card));
 
-    // 金色费用角标
-    if (card.cost !== undefined) {
+    const overheatTax = (hud.deployOverheatStacks ?? 0) * DEPLOY_OVERHEAT_TAX_PER_STACK;
+    const effectiveCost =
+      card.cost !== undefined ? card.cost + overheatTax : undefined;
+
+    // 发光宝石费用角标（过热时实时反映加税后的费用并变绯红提醒）
+    if (effectiveCost !== undefined) {
       node.costBadgeEl.style.display = 'inline-block';
-      setText(node.costBadgeEl, `${card.cost}`);
+      setText(node.costBadgeEl, `${effectiveCost}`);
     } else {
       node.costBadgeEl.style.display = 'none';
     }
@@ -270,7 +362,7 @@ export class DraftCardTray {
     // COMBAT 阶段能量不足：灰态边框 + 半透明禁用视觉（仅视觉，不修改任何战斗数值）
     const deployEnergy = hud.player.deployEnergy ?? 0;
     const insufficient =
-      isCombatDeploy && card.cost !== undefined && card.cost > deployEnergy;
+      isCombatDeploy && effectiveCost !== undefined && effectiveCost > deployEnergy;
 
     const blackedOut =
       card.isBlackedOut ||
@@ -306,9 +398,13 @@ export class DraftCardTray {
     node.root.style.cursor = insufficient ? 'not-allowed' : 'pointer';
     node.root.classList.toggle('draft-card--ready', !insufficient && !blackedOut);
 
-    if (card.cost !== undefined) {
-      node.costBadgeEl.style.background = insufficient ? DISABLED_BORDER : C.gold;
-      node.costBadgeEl.style.color = insufficient ? '#c9c6dd' : C.bgDeep;
+    if (effectiveCost !== undefined) {
+      node.costBadgeEl.style.background = insufficient
+        ? DISABLED_BORDER
+        : overheatTax > 0
+          ? `linear-gradient(135deg,#ff4d6d,${C.gold})`
+          : `radial-gradient(circle at 30% 30%,#fff4c2 0%,${C.gold} 55%,#c47d14 100%)`;
+      node.costBadgeEl.style.color = insufficient ? '#c9c6dd' : '#120d22';
     }
 
     if (isRunaway) {

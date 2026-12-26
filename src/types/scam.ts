@@ -102,15 +102,45 @@ export interface WaveBriefingView {
   readonly countdownSec: number;
 }
 
+/** 桌边禁忌道具 ID */
+export type DeskToolId = 'REDACTION' | 'OVERDRAFT';
+
+/** 桌边禁忌道具视图模型 */
+export interface DeskToolView {
+  readonly toolId: DeskToolId;
+  readonly label: string;
+  readonly usesRemaining: number;
+  readonly cooldownTicks: number;
+  readonly activeTicks: number;
+}
+
+/** Boss 幕间穹顶裂隙弱点视图模型 */
+export interface DomeWeakpointView {
+  readonly weakpointId: string;
+  readonly pos: Vec2Int;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly cracked: boolean;
+}
+
 /** UI / 网络层进入核心引擎的唯一合法指令联合 */
 export type PlayerCommand =
   | { readonly type: 'SELECT_CARD'; readonly cardId: string; readonly tick: number }
-  | { readonly type: 'DEPLOY_CARD'; readonly cardId: string; readonly tick: number }
+  | {
+      readonly type: 'DEPLOY_CARD';
+      readonly cardId: string;
+      readonly tick: number;
+      readonly deployX?: number;
+      readonly deployY?: number;
+    }
   | { readonly type: 'REFRESH_DRAFT'; readonly tick: number }
   | { readonly type: 'TOGGLE_SPEED'; readonly requested2x: boolean; readonly tick: number }
   | { readonly type: 'SELECT_SYSTEM'; readonly systemId: SystemId; readonly tick: number }
   | { readonly type: 'CLICK_UI_AVATAR'; readonly avatarEntityId: EntityId; readonly tick: number }
   | { readonly type: 'DISMISS_FAKE_AD'; readonly scamId: string; readonly tick: number }
+  | { readonly type: 'HIJACK_SCAM'; readonly scamId: string; readonly tick: number }
+  | { readonly type: 'USE_DESK_TOOL'; readonly toolId: DeskToolId; readonly tick: number }
+  | { readonly type: 'CRACK_DOME_WEAKPOINT'; readonly weakpointId: string; readonly tick: number }
   | { readonly type: 'SEND_QUICK_PHRASE'; readonly phraseId: string; readonly tick: number }
   | { readonly type: 'TOSS_SOUL_ANCHOR'; readonly anchorId: number; readonly tick: number }
   | { readonly type: 'START_NEXT_ROUND'; readonly tick: number }
@@ -170,6 +200,15 @@ export interface HudViewModel {
   readonly bossCutinText?: string | null;
   readonly bossCutinSubtitle?: string | null;
   readonly bossCutinTicks?: number;
+  readonly deployOverheatStacks?: number;
+  readonly deployOverheatTicks?: number;
+  readonly energyLockTicks?: number;
+  readonly deskTools?: readonly DeskToolView[];
+  readonly domeWeakpoints?: readonly DomeWeakpointView[];
+  readonly hitStopVisualTicks?: number;
+  readonly hpSwapNotarizeAvailable?: boolean;
+  readonly hpSwapScamId?: string | null;
+  readonly redactionSlashTicks?: number;
 }
 
 /** 回合/整局结算展示数据 */
@@ -210,6 +249,8 @@ export interface EntityRenderItem {
   readonly bossPhaseIndex?: 1 | 2 | 3;
   readonly bossStageState?: BossStageState;
   readonly attackAnimTicks?: number;
+  readonly isAdBlinded?: boolean;
+  readonly isStunned?: boolean;
 }
 
 /** 完整单帧渲染快照 */

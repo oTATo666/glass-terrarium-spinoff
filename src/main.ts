@@ -13,6 +13,15 @@ if (canvas && hudRoot) {
   const engine = new BattleEngine({ seed: 20261226, scenario: 'SIEGE_NIGHTMARE', platform });
   const renderer = new WebCanvasRenderer(canvas, hudRoot);
 
+  // 首次交互解锁程序化 Web Audio 音效引擎
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      renderer.unlockAudio();
+    },
+    { once: true },
+  );
+
   renderer.mount((cmd) => {
     engine.dispatchCommand(cmd);
     renderer.render(engine.getRenderSnapshot());

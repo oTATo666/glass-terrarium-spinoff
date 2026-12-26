@@ -8,6 +8,7 @@ import type {
 import {
   BASE_MAX_HP,
   DEPLOY_ENERGY_MAX,
+  DEPLOY_OVERHEAT_TAX_PER_STACK,
   MAX_HEARTS,
   PROSPERITY_MAX,
   TICK_RATE,
@@ -17,6 +18,7 @@ import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export interface PortraitHudOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
+  readonly onToggleMute?: () => boolean;
 }
 
 const MODE_BUTTONS: readonly { id: string; label: string }[] = [
@@ -56,6 +58,7 @@ interface EnergyBarRefs {
   readonly segments: readonly HTMLDivElement[];
   readonly fills: readonly HTMLDivElement[];
   readonly text: HTMLSpanElement;
+  readonly statusEl: HTMLSpanElement;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -244,9 +247,14 @@ function createEnergyBar(): EnergyBarRefs {
     `font-size:10px;font-weight:700;color:${C.gold};white-space:nowrap;font-variant-numeric:tabular-nums;min-width:44px;text-align:right;text-shadow:1px 1px 0 ${C.bgDeep};`,
     '0/100',
   );
-  row.append(label, segmentsWrap, text);
+  const statusEl = createEl(
+    'span',
+    `font-size:9px;font-weight:700;color:${C.crimson};white-space:nowrap;display:none;`,
+    '',
+  );
+  row.append(label, segmentsWrap, statusEl, text);
   root.append(row);
-  return { root, segments, fills, text };
+  return { root, segments, fills, text, statusEl };
 }
 
 /**
@@ -282,6 +290,11 @@ export class PortraitHud {
   private readonly cutinTitleEl: HTMLDivElement;
   private readonly cutinSubtitleEl: HTMLDivElement;
   private readonly speedBtn: HTMLButtonElement;
+  private readonly muteBtn: HTMLButtonElement;
+  private readonly notarizeBtn: HTMLButtonElement;
+  private readonly redactionBtn: HTMLButtonElement;
+  private readonly overdraftBtn: HTMLButtonElement;
+  private readonly onToggleMute: (() => boolean) | null;
   private readonly modeButtons = new Map<string, HTMLButtonElement>();
   private readonly briefingEl: HTMLDivElement;
   private readonly briefingTitleEl: HTMLDivElement;
@@ -294,6 +307,7 @@ export class PortraitHud {
 
   constructor(options: PortraitHudOptions) {
     this.onCommand = options.onCommand;
+    this.onToggleMute = options.onToggleMute ?? null;
     this.element = createEl(
       'div',
       `position:absolute;inset:0;pointer-events:none;font-family:${PIXEL_FONT_FAMILY};color:${C.text};font-size:11px;line-height:1.25;font-variant-numeric:tabular-nums;`,
@@ -435,10 +449,40 @@ export class PortraitHud {
     );
     this.element.append(this.redlineBarEl);
 
-    // Boss 进场 / 撤退 / 进化破屏 Cut-in 横幅（z-index 58）
+    // 顶部血条互换「盖章公证」绯红印章（HP_BAR_SWAP 生效时闪现，每波限 1 次）
+    this.notarizeBtn = createEl(
+      'button',
+      `position:absolute;left:50%;top:28px;transform:translateX(-50%);display:none;padding:3px 9px;border-radius:3px;border:2px solid ${C.gold};background:linear-gradient(90deg,#7a1026,#c41d3d);color:${C.gold};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 0 14px rgba(255,46,85,0.75);z-index:22;white-space:nowrap;`,
+      '印 · 盖章公证',
+    );
+    this.notarizeBtn.type = 'button';
+    this.notarizeBtn.addEventListener('click', () => {
+      const hud = this.latestHud;
+      if (!hud || !hud.hpSwapScamId) return;
+      this.onCommand({ type: 'HIJACK_SCAM', scamId: hud.hpSwapScamId, tick: hud.tick });
+    });
+    this.element.append(this.notarizeBtn);
+
+    // 静音切换小图标（位于模式栏与右侧调试台按钮之间）
+    this.muteBtn = createEl(
+      'button',
+      `position:absolute;right:82px;top:86px;width:24px;height:20px;line-height:16px;padding:0;border-radius:2px;border:1.5px solid ${C.cyanDim};background:${C.bgOuter};color:${C.cyan};font-family:inherit;font-size:11px;cursor:pointer;pointer-events:auto;z-index:8;`,
+      '🔊',
+    );
+    this.muteBtn.type = 'button';
+    this.muteBtn.title = '切换程序化音效静音';
+    this.muteBtn.addEventListener('click', () => {
+      if (!this.onToggleMute) return;
+      const muted = this.onToggleMute();
+      setText(this.muteBtn, muted ? '🔇' : '🔊');
+      this.muteBtn.style.borderColor = muted ? C.crimson : C.cyanDim;
+    });
+    this.element.append(this.muteBtn);
+
+    // Boss 进场 / 撤退 / 进化破屏 Cut-in 横幅（严格位于 bossPanel + chapterBanner 下方，0px 重叠）
     this.cutinOverlayEl = createEl(
       'div',
-      `position:absolute;left:0;right:0;top:34%;transform:translateY(-50%);display:none;align-items:center;gap:10px;padding:8px 14px;box-sizing:border-box;background:linear-gradient(90deg,rgba(9,6,18,0.96) 0%,rgba(66,12,34,0.94) 55%,rgba(9,6,18,0.92) 100%);border-top:2px solid ${C.gold};border-bottom:2px solid ${C.crimson};box-shadow:0 0 24px rgba(255,46,85,0.45);pointer-events:none;z-index:58;`,
+      `position:absolute;left:0;right:0;top:296px;display:none;align-items:center;gap:10px;padding:7px 14px;box-sizing:border-box;background:linear-gradient(90deg,rgba(9,6,18,0.96) 0%,rgba(66,12,34,0.94) 55%,rgba(9,6,18,0.92) 100%);border-top:2px solid ${C.gold};border-bottom:2px solid ${C.crimson};box-shadow:0 0 24px rgba(255,46,85,0.45);pointer-events:none;z-index:58;`,
     );
     this.cutinPortraitCanvas = document.createElement('canvas');
     this.cutinPortraitCanvas.width = 136;
@@ -531,6 +575,37 @@ export class PortraitHud {
     this.element.append(speedAnchor);
     this.anchors.set('SPEED_BTN', speedAnchor);
 
+    // 桌边禁忌道具栏（位于卡槽下方、能量条正上方）
+    const deskBar = createEl(
+      'div',
+      'position:absolute;left:8px;right:8px;bottom:44px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;z-index:10;',
+    );
+    this.redactionBtn = createEl(
+      'button',
+      `flex:1;padding:3px 6px;border-radius:3px;border:1.5px solid ${C.crimson};background:linear-gradient(90deg,rgba(62,12,28,0.94),rgba(26,12,34,0.94));color:#ffd6de;font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,0.65);`,
+      '✒ 红笔划掉 (1)',
+    );
+    this.redactionBtn.type = 'button';
+    this.redactionBtn.addEventListener('click', () => {
+      const hud = this.latestHud;
+      if (!hud) return;
+      this.onCommand({ type: 'USE_DESK_TOOL', toolId: 'REDACTION', tick: hud.tick });
+    });
+
+    this.overdraftBtn = createEl(
+      'button',
+      `flex:1;padding:3px 6px;border-radius:3px;border:1.5px solid ${C.gold};background:linear-gradient(90deg,rgba(56,38,12,0.94),rgba(26,18,36,0.94));color:${C.gold};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,0.65);`,
+      '⛓ 透支 +45 (1)',
+    );
+    this.overdraftBtn.type = 'button';
+    this.overdraftBtn.addEventListener('click', () => {
+      const hud = this.latestHud;
+      if (!hud) return;
+      this.onCommand({ type: 'USE_DESK_TOOL', toolId: 'OVERDRAFT', tick: hud.tick });
+    });
+    deskBar.append(this.redactionBtn, this.overdraftBtn);
+    this.element.append(deskBar);
+
     // 底部：10 格像素实时部署能量条
     this.energyBar = createEnergyBar();
     this.element.append(this.energyBar.root);
@@ -542,7 +617,8 @@ export class PortraitHud {
 
     this.renderSide(this.enemyBar, hud.enemy);
     this.renderSide(this.playerBar, hud.player);
-    this.renderEnergy(hud.player);
+    this.renderEnergy(hud);
+    this.renderDeskTools(hud);
 
     setText(this.phaseEl, `第 ${hud.round} 回合 · ${PHASE_LABELS[hud.phase]}`);
     setText(this.countdownEl, `倒计时 ${hud.countdownDisplayedSec}s`);
@@ -644,14 +720,18 @@ export class PortraitHud {
         this.bossIntermissionWrapEl.style.display = 'block';
         setText(
           this.bossIntermissionTextEl,
-          `穹顶幕间休整 · ${hud.bossNextPhaseTitle ?? '进化返场'} 倒计时 ${sec}s`,
+          `穹顶幕间休整 · ${hud.bossNextPhaseTitle ?? '进化返场'} 倒计时 ${sec}s（点穹顶裂隙可提前震落！）`,
         );
         setWidthPercent(this.bossIntermissionFillEl, ratioPercent(rem, maxT));
       } else {
         this.bossIntermissionWrapEl.style.display = 'none';
+        setText(this.bossIntermissionTextEl, '');
+        setWidthPercent(this.bossIntermissionFillEl, 0);
       }
     } else {
       this.bossPanelEl.style.display = 'none';
+      this.bossIntermissionWrapEl.style.display = 'none';
+      setText(this.bossIntermissionTextEl, '');
     }
 
     // 破屏 Cut-in 横幅
@@ -690,16 +770,22 @@ export class PortraitHud {
       this.redlineBarEl.style.display = 'none';
     }
 
-    // 中央概念反制横幅（DOM 最高层展示，绝不被假广告遮挡）
+    // 中央概念反制横幅（当 Cut-in 同时出现时自动下移错开，绝不打架互盖）
+    const hasCutin = cutinText !== null && Boolean(hud.bossId);
     const counterText = hud.counterBannerText ?? null;
     if (counterText !== null && counterText.length > 0) {
       const jitterX = hud.tick % 4 < 2 ? -1 : 1;
       this.counterBannerEl.style.display = 'block';
-      this.counterBannerEl.style.transform = `translate(${jitterX}px, -50%)`;
+      this.counterBannerEl.style.top = hasCutin ? '398px' : '332px';
+      this.counterBannerEl.style.transform = `translate(${jitterX}px, 0)`;
       setText(this.counterBannerEl, counterText);
     } else {
       this.counterBannerEl.style.display = 'none';
     }
+
+    // 血条互换「盖章公证」印章显隐
+    const showNotarize = hud.hpSwapNotarizeAvailable === true && Boolean(hud.hpSwapScamId);
+    this.notarizeBtn.style.display = showNotarize ? 'block' : 'none';
 
     // 血条互换期间不弹任何剧透文字，仅切换 .hud-hp-swapped 供轻量视觉故障效果使用
     this.element.classList.toggle('hud-hp-swapped', hud.isHpSwapped);
@@ -770,7 +856,8 @@ export class PortraitHud {
     setWidthPercent(refs.prosperityFill, ratioPercent(side.prosperity.value, PROSPERITY_MAX));
   }
 
-  private renderEnergy(side: HudSideView): void {
+  private renderEnergy(hud: HudViewModel): void {
+    const side = hud.player;
     const rawMax = side.deployEnergyMax ?? DEPLOY_ENERGY_MAX;
     const energyMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : DEPLOY_ENERGY_MAX;
     const rawEnergy = side.deployEnergy ?? 0;
@@ -778,13 +865,45 @@ export class PortraitHud {
       ? Math.max(0, Math.min(energyMax, rawEnergy))
       : 0;
     const ratio = energy / energyMax;
+    const lockTicks = hud.energyLockTicks ?? 0;
+    const overheatStacks = hud.deployOverheatStacks ?? 0;
 
     for (let i = 0; i < this.energyBar.fills.length; i += 1) {
       const segmentRatio = Math.max(0, Math.min(1, ratio * ENERGY_SEGMENTS - i));
       setWidthPercent(this.energyBar.fills[i], segmentRatio * 100);
+      this.energyBar.fills[i].style.background = lockTicks > 0 ? '#777294' : C.gold;
       this.energyBar.segments[i].style.borderColor =
-        segmentRatio > 0 ? C.gold : '#2c2850';
+        lockTicks > 0 ? '#ff2e55' : segmentRatio > 0 ? C.gold : '#2c2850';
+    }
+
+    if (lockTicks > 0) {
+      const sec = Math.max(1, Math.ceil(lockTicks / TICK_RATE));
+      this.energyBar.statusEl.style.display = 'inline';
+      this.energyBar.statusEl.style.color = C.crimson;
+      setText(this.energyBar.statusEl, `⛓锁定${sec}s`);
+    } else if (overheatStacks > 0) {
+      this.energyBar.statusEl.style.display = 'inline';
+      this.energyBar.statusEl.style.color = '#ff8a4c';
+      setText(this.energyBar.statusEl, `🔥过热+${overheatStacks * DEPLOY_OVERHEAT_TAX_PER_STACK}`);
+    } else {
+      this.energyBar.statusEl.style.display = 'none';
     }
     setText(this.energyBar.text, `${energy}/${energyMax}`);
+  }
+
+  private renderDeskTools(hud: HudViewModel): void {
+    const tools = hud.deskTools ?? [];
+    const redaction = tools.find((t) => t.toolId === 'REDACTION');
+    const overdraft = tools.find((t) => t.toolId === 'OVERDRAFT');
+
+    const redUses = redaction?.usesRemaining ?? 0;
+    this.redactionBtn.disabled = redUses <= 0;
+    this.redactionBtn.style.opacity = redUses > 0 ? '1' : '0.42';
+    setText(this.redactionBtn, redUses > 0 ? `✒ 红笔划掉 (${redUses})` : '✒ 已划掉');
+
+    const ovUses = overdraft?.usesRemaining ?? 0;
+    this.overdraftBtn.disabled = ovUses <= 0;
+    this.overdraftBtn.style.opacity = ovUses > 0 ? '1' : '0.42';
+    setText(this.overdraftBtn, ovUses > 0 ? `⛓ 透支 +45 (${ovUses})` : '⛓ 已透支');
   }
 }

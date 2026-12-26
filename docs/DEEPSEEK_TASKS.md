@@ -209,7 +209,7 @@
 | 任务 ID | 任务名称 | 负责目录 | 当前状态 | 依赖任务 |
 | :--- | :--- | :--- | :---: | :--- |
 | `DS-P2-01` | 全量 30 兵种与 8 大 Boss 静态配置表（1000 血 + 实时派兵口径） | `src/data/` | `TODO` | 无 |
-| `DS-P2-02` | Phase 2 全员像素点阵扩充（新增 19 兵种 + 6 Boss，总计 46 组） | `src/data/` | `TODO` | `DS-P2-01` |
+| `DS-P2-02` | Phase 2 全员 2D 粗描边精绘规范扩展与像素兼容点阵扩充（新增 19 兵种 + 6 Boss） | `src/data/`, `src/ui/art/`（规范对接） | `TODO` | `DS-P2-01` |
 | `DS-P2-03` | Phase 2 全部 12 个简单机制兵种行为实现 | `src/units/simple/` | `TODO` | `DS-P2-01` |
 | `DS-P2-04` | 8 大残缺系统文案完善与确定性基础效果触发器 | `src/data/` | `TODO` | 无 |
 | `DS-P2-05` | 像素故障风局外 UI（异常图鉴 / 卡组构筑 / 陈列室）与卡组校验 | `src/data/`, `src/ui/components/` | `TODO` | `DS-P2-01`, `DS-P2-02` |
@@ -242,16 +242,15 @@
 
 ---
 
-### 任务卡 `DS-P2-02`：Phase 2 全员像素点阵扩充（新增 19 兵种 + 6 Boss，总计 46 组）
+### 任务卡 `DS-P2-02`：Phase 2 全员 2D 粗描边精绘兼容与像素点阵扩充（新增 19 兵种 + 6 Boss，总计 46 组）
 * **状态**：`TODO`
-* **目标文件路径**：`src/data/pixelSprites.ts`
+* **目标文件路径**：`src/data/pixelSprites.ts`（并预留 `src/ui/art/` 的 2D 粗描边矢量精绘挂载接口）
 * **必须遵守的接口名**：`PixelSpriteSpec`、`SpriteCategory`、`StaticSpriteId`（均从 `@/types` 导入）。
 * **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁破坏既有 21 组点阵；严禁留空白敷衍点阵或纯文字占位；严禁修改受保护目录。
 * **实现要求**：
-  1. 在既有 **21 组**（12 兵种 + 2 Boss + 2 基地 + 5 道具）基础上新增 **25 组**暗调蓝紫温室 × 冷青 × 绯红故障风格像素点阵（透明点 `.`，`frameTicks` ∈ `[6, 10]`，`frames.length >= 2`，帧间差异 ≥ 4 像素，非透明像素占比 > 15%，必带 `hitPalette`）：
-     * **19 个 Phase 2 兵种**（`category: 'UNIT'`, 严格 `16 × 16`）：`A03, A04, A06, B02, B03, B05, B06, C01, C05, C06, D03, D04, D05, D06, E01, E03, E04, E05, E06`。
-     * **6 个 Phase 2 Boss**（`category: 'BOSS'`, 严格 `24 × 24`）：`BOSS_BRANCH`、`BOSS_TYRANT`、`BOSS_LOOM`、`BOSS_PSEUDO_GOD`、`BOSS_PARADOX_BOX`、`BOSS_ABSOLUTE_NUM`。
-  2. 扩充后 `PIXEL_SPRITES` 与 `PIXEL_SPRITE_MAP` 共 **46 组**（31 兵种 + 8 Boss + 2 基地 + 5 道具），所有 31 兵种与 8 Boss 均可通过 `getPixelSprite(spriteId)` 取得独立像素模型。
+  1. **保留像素点阵库全兼容**：在既有 **21 组**基础上新增 **25 组**（19 兵种 `16×16` + 6 Boss `24×24`，透明点 `.`，`frameTicks ∈ [6, 10]`，`frames.length >= 2`，帧间差异 ≥ 4 像素，必带 `hitPalette`），确保 `tests/pixel-sprites.test.ts` 与缺省回退全绿。
+  2. **对齐 2D 粗描边怪谈精绘规范**：为每个新增兵种与 Boss 同步定义清晰的特征剪影、主/辅色与三形态演化要点（供主程在 `src/ui/art/CharacterArtRenderer.ts` 与 `BossArtRenderer.ts` 中快速接入粗深色描边 `#090612` + 多层渐变 + `tick` 动态矢量精绘），严禁出现纯色方块或文字占位。
+  3. 扩充后 `PIXEL_SPRITES` 与 `PIXEL_SPRITE_MAP` 共 **46 组**（31 兵种 + 8 Boss + 2 基地 + 5 道具）。
 * **验收命令**：
   ```powershell
   npm run audit:deepseek; npx tsc --noEmit; npx vitest run tests/pixel-sprites.test.ts
