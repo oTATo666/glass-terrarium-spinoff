@@ -97,7 +97,7 @@ export class DraftCardTray {
 
     const isDraftPhase = hud.phase === 'DRAFT';
     this.refreshBtn.disabled = !isDraftPhase;
-    this.refreshBtn.style.opacity = isDraftPhase ? '1' : '0.45';
+    this.refreshBtn.style.display = isDraftPhase ? 'block' : 'none';
 
     const seen = new Set<string>();
     hud.draftCards.forEach((card, index) => {

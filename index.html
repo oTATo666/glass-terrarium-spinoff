@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>琉璃箱庭：废案回收站</title>
+    <title>琉璃箱庭：废案回收站 · Phase 1 MVP</title>
     <style>
       * {
         box-sizing: border-box;
@@ -21,19 +21,22 @@
         display: flex;
         align-items: center;
         justify-content: center;
+        gap: 20px;
         overflow: hidden;
+        padding: 12px;
       }
 
       #app-shell {
         position: relative;
-        width: min(100vw, 450px);
+        width: min(100vw, 430px);
         aspect-ratio: 9 / 16;
-        max-height: 100vh;
+        max-height: calc(100vh - 24px);
         background: linear-gradient(180deg, #162624 0%, #101b1a 48%, #18141c 100%);
         border: 1px solid rgba(154, 214, 198, 0.28);
         border-radius: 18px;
         box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 0 36px rgba(154, 214, 198, 0.08);
         overflow: hidden;
+        flex: none;
       }
 
       #battle-canvas {
@@ -47,36 +50,76 @@
       #hud-root {
         position: absolute;
         inset: 0;
+        pointer-events: none;
+      }
+
+      /* 血条互换时仅施加极轻微视觉故障感，不弹剧透文字 */
+      .hud-hp-swapped {
+        filter: saturate(1.25) hue-rotate(-14deg);
+      }
+
+      #debug-panel {
+        width: 248px;
+        max-height: calc(100vh - 24px);
+        overflow: auto;
+        padding: 14px;
+        border-radius: 14px;
+        background: rgba(12, 22, 21, 0.9);
+        border: 1px solid rgba(154, 214, 198, 0.28);
+        box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
         display: flex;
         flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 24px;
-        pointer-events: auto;
+        gap: 10px;
+        font-size: 12px;
       }
 
-      .boot-card {
-        width: 100%;
-        padding: 20px;
-        border-radius: 14px;
-        background: rgba(12, 22, 21, 0.82);
-        border: 1px solid rgba(168, 226, 209, 0.32);
-        backdrop-filter: blur(6px);
-        text-align: center;
+      @media (max-width: 760px) {
+        #debug-panel {
+          display: none;
+        }
       }
 
-      .boot-title {
-        font-size: 20px;
+      .dbg-title {
+        font-size: 14px;
         font-weight: 700;
-        letter-spacing: 1px;
         color: #c8f3e6;
       }
 
-      .boot-sub {
-        margin-top: 8px;
-        font-size: 12px;
-        line-height: 1.6;
+      .dbg-meta {
+        font-size: 11px;
+        line-height: 1.5;
         color: #9bb8b1;
+        padding: 8px;
+        border-radius: 8px;
+        background: rgba(0, 0, 0, 0.26);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .dbg-group-label {
+        font-size: 11px;
+        color: #8ab4a8;
+        font-weight: 700;
+      }
+
+      .dbg-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+
+      .dbg-btn {
+        padding: 7px 6px;
+        border-radius: 8px;
+        border: 1px solid rgba(154, 214, 198, 0.35);
+        background: rgba(24, 46, 42, 0.86);
+        color: #dcf7ee;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .dbg-btn:hover {
+        background: rgba(42, 82, 74, 0.96);
       }
     </style>
   </head>
@@ -85,6 +128,7 @@
       <canvas id="battle-canvas" width="900" height="1600"></canvas>
       <div id="hud-root"></div>
     </div>
+    <aside id="debug-panel"></aside>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

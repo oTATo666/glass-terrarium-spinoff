@@ -1,0 +1,1662 @@
+import type {
+  BattlePhase,
+  BossContract,
+  BossId,
+  BossRuntimeState,
+  CardOption,
+  DamageEvent,
+  DamageFlag,
+  EntityId,
+  EntityRenderItem,
+  Faction,
+  HudViewModel,
+  MatchMode,
+  NarrativeLogSummary,
+  PlatformAdapter,
+  PlayableFaction,
+  PlayerCommand,
+  ProsperitySanctionType,
+  ProsperityState,
+  RenderSnapshot,
+  RoundSettlementView,
+  RuleContext,
+  SeededRNG,
+  SoulAnchorState,
+  SpawnRequest,
+  StatusEffectState,
+  StatusEffectType,
+  SystemId,
+  UIScamEvent,
+  UnitBehavior,
+  UnitConfig,
+  UnitId,
+  UnitRuntimeState,
+  Vec2Int,
+  VisualCueEvent,
+  ZoneState,
+  ZoneType,
+} from '@/types';
+import {
+  BPS_BASE,
+  LOGICAL_HEIGHT,
+  LOGICAL_WIDTH,
+  MAX_HEARTS,
+  MAX_SYSTEM_SLOTS,
+  REWIND_WINDOW_TICKS,
+  TICK_RATE,
+} from '@/types';
+import {
+  DEATH_EXHIBITS,
+  PHASE1_UNITS,
+  SYSTEM_CONFIGS,
+  UNIT_CONFIG_MAP,
+  createInitialProsperityState,
+  generateDraftOptions,
+  updateProsperity,
+} from '@/data';
+import { createBossHiveContract, createBossLandladyContract } from './bosses';
+import { EntityPool, mergeOverflowUnits, type EntityPoolStats } from './EntityPool';
+import { RulePipeline } from './RulePipeline';
+import { createSeededRng } from './SeededRng';
+import { CausalDebtLedger, TemporalBuffer } from './TemporalBuffer';
+import { UIScamController } from './UIScamController';
+import { createAllUnitBehaviorMap } from './units';
+
+export type PlayScenarioId =
+  | 'PVP_STANDARD'
+  | 'BOSS_LANDLADY'
+  | 'BOSS_HIVE'
+  | 'GOOSE_STRESS';
+
+export interface BattleEngineOptions {
+  readonly seed?: number;
+  readonly mode?: MatchMode;
+  readonly platform?: PlatformAdapter;
+  readonly deckUnitIds?: readonly UnitId[];
+}
+
+const DEFAULT_DECK: readonly UnitId[] = [
+  'A01',
+  'A02',
+  'A05',
+  'B01',
+  'B04',
+  'C02',
+  'C03',
+  'C04',
+  'D01',
+  'D02',
+  'E02',
+];
+
+const BASE_MAX_HP = 10000;
+const DRAFT_DURATION_TICKS = 12 * TICK_RATE; // 12s
+const MAX_COMBAT_TICKS = 90 * TICK_RATE; // 90s 超时判胜负防卡局
+const NARRATIVE_LOG_STORAGE_KEY = 'glass_terrarium_narrative_log_v1';
+
+const PLAYER_SPAWN: Vec2Int = { x: Math.floor(LOGICAL_WIDTH / 2), y: LOGICAL_HEIGHT - 1900 };
+const ENEMY_SPAWN: Vec2Int = { x: Math.floor(LOGICAL_WIDTH / 2), y: 2100 };
+
+const SANCTION_LABELS: Readonly<Record<ProsperitySanctionType, string | null>> = {
+  NONE: null,
+  DROP_GATE_BOSS: '顺境制裁：空降堵门怪！',
+  SYSTEM_TAKEOVER_GEESE: '系统接管：大哥已换成 3 只薛定谔的鹅',
+  HANG_MVP_CORPSE: '记仇挂顶：上回合 MVP 被挂顶滴酸墨水',
+};
+
+function createEmptyNarrativeLog(): NarrativeLogSummary {
+  return {
+    totalMatches: 0,
+    consecutiveLossesToBoss: 0,
+    mostUsedUnit: null,
+    lastDeathCard: null,
+    winRateDeck: [],
+  };
+}
+
+function intDistSq(a: Vec2Int, b: Vec2Int): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return dx * dx + dy * dy;
+}
+
+function intDistance(a: Vec2Int, b: Vec2Int): number {
+  return Math.floor(Math.sqrt(intDistSq(a, b)));
+}
+
+function isZoneActive(zone: ZoneState, tick: number): boolean {
+  return zone.expiresTick < 0 || zone.expiresTick > tick;
+}
+
+function isInsideZone(pos: Vec2Int, zone: ZoneState): boolean {
+  return intDistSq(pos, zone.center) <= zone.radius * zone.radius;
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+/**
+ * 《琉璃箱庭：废案回收站》纯 TS 确定性核心引擎（20Hz 固定步长，零 DOM / 零原生随机 / 零原生时间）。
+ */
+export class BattleEngine {
+  readonly rng: SeededRNG;
+  readonly pool = new EntityPool();
+  readonly pipeline = new RulePipeline();
+  readonly temporalBuffer = new TemporalBuffer(REWIND_WINDOW_TICKS);
+  readonly debtLedger = new CausalDebtLedger();
+  readonly scamController = new UIScamController();
+
+  private readonly platform: PlatformAdapter | null;
+  private readonly unitConfigs: ReadonlyMap<UnitId, UnitConfig> = UNIT_CONFIG_MAP;
+  private readonly behaviors: ReadonlyMap<UnitId, UnitBehavior>;
+  private readonly bossContracts = new Map<BossId, BossContract>();
+
+  private currentTick = 0;
+  private round = 1;
+  private mode: MatchMode;
+  private phase: BattlePhase = 'DRAFT';
+  private activeScenario: PlayScenarioId = 'PVP_STANDARD';
+  private deckUnitIds: UnitId[];
+
+  private nextEntityId = 1;
+  private nextZoneId = 1;
+  private nextDamageEventId = 1;
+  private nextCueId = 1;
+  private nextAnchorId = 1;
+
+  private entities: UnitRuntimeState[] = [];
+  private zones: ZoneState[] = [];
+  private visualCues: VisualCueEvent[] = [];
+  private soulAnchors: SoulAnchorState[] = [];
+
+  private playerBaseHp = BASE_MAX_HP;
+  private enemyBaseHp = BASE_MAX_HP;
+  private playerHearts = MAX_HEARTS;
+  private enemyHearts = MAX_HEARTS;
+
+  private playerProsperity: ProsperityState = createInitialProsperityState();
+  private enemyProsperity: ProsperityState = createInitialProsperityState();
+
+  private ownedSystemIds: SystemId[] = [];
+  private systemLockUntilRound = 0;
+  private bannedUnitIds: UnitId[] = [];
+  private hangedMvpUnitId: UnitId | null = null;
+  private lastRoundMvpUnitId: UnitId | null = null;
+  private draftCards: CardOption[] = [];
+  private draftDeadlineTick = DRAFT_DURATION_TICKS;
+  private combatStartTick = 0;
+  private speed2xRequested = false;
+
+  private activeBoss: { contract: BossContract; state: BossRuntimeState } | null = null;
+  private settlement: RoundSettlementView | null = null;
+
+  private playerArmyRoster: UnitId[] = ['A01', 'A02', 'B01'];
+  private enemyArmyRoster: UnitId[] = ['B01', 'C02', 'D02'];
+  private unitDamageStats = new Map<UnitId, number>();
+  private unitPickStats = new Map<UnitId, number>();
+  private sameTickReviveBlocked = new Set<EntityId>();
+  private playerReviveBlockedThisRound = false;
+  private lastPickedCardUnitId: UnitId | null = null;
+  private narrativeLog: NarrativeLogSummary;
+  private pendingSanctionForNextRound: ProsperitySanctionType = 'NONE';
+  private readonly ruleContext: RuleContext;
+
+  constructor(options: BattleEngineOptions = {}) {
+    this.rng = createSeededRng(options.seed ?? 20261226);
+    this.mode = options.mode ?? 'PVP_DUEL';
+    this.platform = options.platform ?? null;
+    this.deckUnitIds = options.deckUnitIds ? options.deckUnitIds.slice() : DEFAULT_DECK.slice();
+    this.narrativeLog = this.loadNarrativeLog();
+
+    this.ruleContext = this.buildRuleContext();
+
+    this.behaviors = createAllUnitBehaviorMap({
+      timeCat: {
+        onRewindPulse: (source, center, radius, rewindTicks, ctx) => {
+          const targets = this.entities.filter(
+            (entity) =>
+              entity.layer === 'BATTLEFIELD' &&
+              entity.lifecycle !== 'DEAD' &&
+              entity.lifecycle !== 'ERASED' &&
+              entity.faction !== source.faction &&
+              intDistSq(entity.pos, center) <= radius * radius,
+          );
+          const allowed = targets.filter((target) => {
+            const bossInfo = this.getBossInfo(target.entityId);
+            return this.pipeline.checkControlOrIntelAllowed(target, 'TIME_REWIND', ctx, bossInfo);
+          });
+          if (allowed.length === 0) return;
+          this.temporalBuffer.rewindEntities({
+            currentTick: this.currentTick,
+            rewindTicks,
+            targets: allowed,
+            ctx,
+            debtLedger: this.debtLedger,
+            getSoulAnchor: (id) => this.findSoulAnchorForEntity(id),
+            isReadOnlyBlocked: (entity) => this.isReadOnlyBlocked(entity),
+            setSameTickReviveBlocked: (id) => this.sameTickReviveBlocked.add(id),
+            settleDebtOnRewind: false,
+          });
+        },
+      },
+      possession: {
+        isInEnemyAntiGimmickField: (entity) => this.isInEnemyAntiGimmickField(entity),
+        onPossessed: (_victim, killer) => {
+          if (this.activeBoss?.state.entityId === killer.entityId) return;
+          this.recordUnitDamage(killer.unitId, 50);
+        },
+      },
+      radar: {
+        scanUncoordinatedBosses: (_source, progressBps, ctx) => {
+          if (!this.activeBoss || !this.activeBoss.state.isUncoordinated) return;
+          const bossEntity = this.getEntity(this.activeBoss.state.entityId);
+          if (!bossEntity || bossEntity.lifecycle !== 'ALIVE') return;
+          this.activeBoss.state.coordinateProgressBps = Math.min(
+            BPS_BASE,
+            this.activeBoss.state.coordinateProgressBps + progressBps,
+          );
+          if (this.activeBoss.state.coordinateProgressBps >= BPS_BASE) {
+            this.activeBoss.state.isUncoordinated = false;
+            ctx.removeStatus(bossEntity.entityId, 'UNCOORDINATED');
+            ctx.emitVisualCue({
+              type: 'TEXT_POP',
+              pos: { x: bossEntity.pos.x, y: bossEntity.pos.y },
+              entityId: bossEntity.entityId,
+              text: '坐标已锁定！',
+              durationTicks: 40,
+            });
+          }
+        },
+      },
+    });
+
+    const landlady = createBossLandladyContract({
+      getLastRoundMvpUnitId: () => this.lastRoundMvpUnitId,
+      devourTopDraftCard: () => {
+        if (this.draftCards.length === 0) return null;
+        let topIdx = 0;
+        for (let i = 1; i < this.draftCards.length; i += 1) {
+          if (this.draftCards[i].powerScore > this.draftCards[topIdx].powerScore) {
+            topIdx = i;
+          }
+        }
+        const [removed] = this.draftCards.splice(topIdx, 1);
+        return removed ? removed.title : null;
+      },
+      banUnitForRound: (unitId) => {
+        if (!this.bannedUnitIds.includes(unitId)) {
+          this.bannedUnitIds.push(unitId);
+        }
+      },
+      onFakeEmptyHpTriggered: (bossId, durationTicks) => {
+        this.scamController.triggerFakeEmptyBossHp(this.currentTick, bossId, durationTicks);
+      },
+      onFakeEmptyHpCleared: () => {
+        this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
+      },
+    });
+
+    const hive = createBossHiveContract({
+      registerSoulAnchor: (anchor) => {
+        const created: SoulAnchorState = { ...anchor, anchorId: this.nextAnchorId };
+        this.nextAnchorId += 1;
+        this.soulAnchors.push(created);
+        return created;
+      },
+      getOwnedSystemIds: () => this.ownedSystemIds,
+      banUnitForRound: (unitId) => {
+        if (!this.bannedUnitIds.includes(unitId)) {
+          this.bannedUnitIds.push(unitId);
+        }
+      },
+      upsertUiAvatarScam: (avatarEntityId, slot, hp, maxHp, durationTicks) => {
+        this.scamController.upsertUiHiddenAvatar(
+          this.currentTick,
+          avatarEntityId,
+          slot,
+          hp,
+          maxHp,
+          durationTicks,
+        );
+      },
+      removeUiAvatarScam: (avatarEntityId) => {
+        this.scamController.removeUiAvatar(avatarEntityId);
+      },
+      onHiveFullyDefeated: () => {
+        this.finishCombatRound(true);
+      },
+    });
+
+    this.bossContracts.set(landlady.config.id, landlady);
+    this.bossContracts.set(hive.config.id, hive);
+
+    this.enterDraftPhase();
+  }
+
+  get tick(): number {
+    return this.currentTick;
+  }
+
+  getPhase(): BattlePhase {
+    return this.phase;
+  }
+
+  getScenario(): PlayScenarioId {
+    return this.activeScenario;
+  }
+
+  getPoolStats(): EntityPoolStats {
+    return this.pool.getStats();
+  }
+
+  getRuleContext(): RuleContext {
+    return this.ruleContext;
+  }
+
+  getActiveBossState(): BossRuntimeState | null {
+    return this.activeBoss ? this.activeBoss.state : null;
+  }
+
+  /**
+   * 切换可玩场景并重置对局（供 Web MVP 调试台与单测一键进入 Boss/压测场景）。
+   */
+  startScenario(scenario: PlayScenarioId, seed?: number): void {
+    if (seed !== undefined) {
+      this.rng.setState({ algorithm: 'mulberry32', seed: seed >>> 0, callCount: 0 });
+    }
+    this.activeScenario = scenario;
+    this.currentTick = 0;
+    this.round = 1;
+    this.playerBaseHp = BASE_MAX_HP;
+    this.enemyBaseHp = BASE_MAX_HP;
+    this.playerHearts = MAX_HEARTS;
+    this.enemyHearts = MAX_HEARTS;
+    this.playerProsperity = createInitialProsperityState();
+    this.enemyProsperity = createInitialProsperityState();
+    this.ownedSystemIds = scenario === 'BOSS_HIVE' ? ['S02'] : [];
+    this.systemLockUntilRound = 0;
+    this.bannedUnitIds = [];
+    this.hangedMvpUnitId = null;
+    this.pendingSanctionForNextRound = 'NONE';
+    this.speed2xRequested = false;
+    this.settlement = null;
+    this.clearBattlefield();
+
+    if (scenario === 'PVP_STANDARD') {
+      this.mode = 'PVP_DUEL';
+      this.playerArmyRoster = ['A01', 'A02', 'B01'];
+      this.enemyArmyRoster = ['B01', 'C02', 'D02'];
+      this.enterDraftPhase();
+      return;
+    }
+
+    if (scenario === 'BOSS_LANDLADY') {
+      this.mode = 'PVP_DUEL';
+      this.playerArmyRoster = ['A01', 'A02', 'B01', 'D01'];
+      this.enemyArmyRoster = ['B01', 'C02'];
+      this.enterDraftPhase();
+      this.spawnBoss('BOSS_LANDLADY');
+      return;
+    }
+
+    if (scenario === 'BOSS_HIVE') {
+      this.mode = 'COOP_RAID';
+      this.playerArmyRoster = ['E02', 'A05', 'B01', 'D01', 'A01'];
+      this.enemyArmyRoster = [];
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_HIVE');
+      return;
+    }
+
+    // GOOSE_STRESS：200 鹅合体压测（先放 25 只鹅触发 10 合 1）
+    this.mode = 'PVP_DUEL';
+    this.playerArmyRoster = ['C03', 'C03', 'A05'];
+    this.enemyArmyRoster = ['C03', 'C03', 'A02', 'C02'];
+    this.startCombatPhase();
+    this.ruleContext.spawnUnit({
+      unitId: 'C03',
+      faction: 'PLAYER',
+      pos: { x: 4500, y: 11000 },
+      count: 25,
+    });
+    this.ruleContext.spawnUnit({
+      unitId: 'C03',
+      faction: 'ENEMY',
+      pos: { x: 4500, y: 5000 },
+      count: 25,
+    });
+    mergeOverflowUnits(this.entities, this.unitConfigs, this.pool, this.currentTick, (merged) => {
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: merged.pos.x, y: merged.pos.y },
+        entityId: merged.entityId,
+        text: `合体 ×${merged.stackCount}`,
+        durationTicks: 30,
+      });
+    });
+  }
+
+  /** 手动触发指定 UI 诈骗（供 Web 试玩控制台直观演示） */
+  debugTriggerScam(
+    type:
+      | 'RUNAWAY_CARD'
+      | 'HP_BAR_SWAP'
+      | 'FAKE_AD_POPUP'
+      | 'INK_BLACKOUT_CARD'
+      | 'FAKE_SYSTEM_ANNOUNCEMENT'
+      | 'UNILATERAL_SPEED_UP',
+  ): void {
+    if (type === 'HP_BAR_SWAP') {
+      this.scamController.triggerHpBarSwap(this.currentTick);
+      return;
+    }
+    if (type === 'FAKE_AD_POPUP') {
+      this.scamController.triggerFakeAd(this.currentTick, this.rng);
+      return;
+    }
+    if (type === 'FAKE_SYSTEM_ANNOUNCEMENT') {
+      this.scamController.triggerFakeAnnouncement(this.currentTick, this.rng);
+      return;
+    }
+    if (type === 'UNILATERAL_SPEED_UP') {
+      this.scamController.triggerUnilateralSpeedUp(this.currentTick, 'ENEMY');
+      return;
+    }
+    if (type === 'INK_BLACKOUT_CARD' && this.draftCards.length > 0) {
+      const target = this.rng.pick(this.draftCards);
+      this.scamController.triggerBlackoutCard(this.currentTick, target.cardId);
+      return;
+    }
+    if (type === 'RUNAWAY_CARD' && this.draftCards.length > 0) {
+      const idx = this.draftCards.reduce(
+        (best, card, i, arr) => (card.powerScore > arr[best].powerScore ? i : best),
+        0,
+      );
+      const { updatedCard } = this.scamController.triggerRunawayCard(
+        this.currentTick,
+        this.draftCards[idx],
+        this.rng,
+      );
+      this.draftCards[idx] = updatedCard;
+    }
+  }
+
+  /** 处理 UI / 网络进入核心的唯一指令口 */
+  dispatchCommand(cmd: PlayerCommand): void {
+    // 优先交由 Boss 处理 UI 化身点击等交互
+    if (this.activeBoss?.contract.onPlayerCommand) {
+      const handled = this.activeBoss.contract.onPlayerCommand(
+        this.activeBoss.state,
+        cmd,
+        this.ruleContext,
+      );
+      if (handled) return;
+    }
+
+    switch (cmd.type) {
+      case 'SELECT_CARD': {
+        if (this.phase !== 'DRAFT') return;
+        const idx = this.draftCards.findIndex((card) => card.cardId === cmd.cardId);
+        if (idx < 0) return;
+        const card = this.draftCards[idx];
+        const intercepted = this.scamController.interceptCardSelection(
+          this.currentTick,
+          card,
+          this.rng,
+        );
+        this.draftCards[idx] = intercepted.updatedCard;
+        if (intercepted.intercepted) {
+          this.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            text: '这张牌长腿跑了！',
+            durationTicks: 20,
+          });
+          return;
+        }
+        this.applyDraftCard(card);
+        this.startCombatPhase();
+        break;
+      }
+
+      case 'REFRESH_DRAFT': {
+        if (this.phase !== 'DRAFT') return;
+        this.triggerEnemyOverloadRadarResponse();
+        this.refreshDraftCards();
+        break;
+      }
+
+      case 'TOGGLE_SPEED': {
+        this.triggerEnemyOverloadRadarResponse();
+        if (cmd.requested2x && this.playerProsperity.value >= 50) {
+          // 顺境值高时触发单方面 2 倍速阴间诈骗（只给对面加速）
+          this.scamController.triggerUnilateralSpeedUp(this.currentTick, 'ENEMY');
+          this.speed2xRequested = false;
+        } else {
+          this.speed2xRequested = cmd.requested2x;
+        }
+        break;
+      }
+
+      case 'DISMISS_FAKE_AD': {
+        this.scamController.dismissFakeAd(cmd.scamId);
+        break;
+      }
+
+      case 'SELECT_SYSTEM': {
+        if (this.phase !== 'ROUND_RESULT') return;
+        if (this.ownedSystemIds.length >= MAX_SYSTEM_SLOTS) return;
+        if (!this.ownedSystemIds.includes(cmd.systemId)) {
+          this.ownedSystemIds.push(cmd.systemId);
+          this.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            text: `已装载残缺系统 ${cmd.systemId}`,
+            durationTicks: 30,
+          });
+        }
+        if (this.settlement) {
+          this.settlement = { ...this.settlement, offeredSystemIds: [] };
+        }
+        break;
+      }
+
+      case 'START_NEXT_ROUND': {
+        if (this.phase === 'MATCH_END') {
+          this.startScenario(this.activeScenario);
+          return;
+        }
+        if (this.phase !== 'ROUND_RESULT') return;
+        this.round += 1;
+        this.settlement = null;
+        this.enterDraftPhase();
+        break;
+      }
+
+      case 'CLICK_UI_AVATAR':
+      case 'SEND_QUICK_PHRASE':
+      case 'TOSS_SOUL_ANCHOR':
+        break;
+    }
+  }
+
+  /** 推进单一固定逻辑帧（20Hz，tick 单调递增绝不回退） */
+  stepTick(): void {
+    this.currentTick += 1;
+    this.sameTickReviveBlocked.clear();
+
+    // 1) 清理过期视觉提示、区域与诈骗事件
+    this.pruneVisualCues();
+    this.pruneZones();
+    this.pruneSoulAnchors();
+    this.scamController.pruneExpired(this.currentTick);
+
+    if (this.phase === 'DRAFT') {
+      // 若记仇老板娘已提前破框入场，也在选牌期走其 tick
+      if (this.activeBoss) {
+        this.activeBoss.contract.onTick(this.activeBoss.state, this.ruleContext);
+      }
+      if (this.currentTick >= this.draftDeadlineTick) {
+        if (this.draftCards.length > 0) {
+          this.applyDraftCard(this.draftCards[0]);
+        }
+        this.startCombatPhase();
+      }
+      return;
+    }
+
+    if (this.phase !== 'COMBAT') {
+      return;
+    }
+
+    // 2) 应用实体级单方面 2 倍速标记（绝不修改全局 TICK_RATE）
+    const activeSpeedScam = this.scamController
+      .getActiveScams()
+      .find(
+        (scam): scam is Extract<UIScamEvent, { type: 'UNILATERAL_SPEED_UP' }> =>
+          scam.type === 'UNILATERAL_SPEED_UP',
+      );
+    for (const entity of this.entities) {
+      if (activeSpeedScam && entity.faction === activeSpeedScam.targetFaction) {
+        entity.timeScaleBps = activeSpeedScam.speedMultiplierBps;
+      } else {
+        entity.timeScaleBps = BPS_BASE;
+      }
+    }
+
+    // 3) 记仇挂顶 MVP 尸体酸墨水（每 3 秒滴一次扣基地血）
+    if (this.hangedMvpUnitId !== null && (this.currentTick - this.combatStartTick) % (3 * TICK_RATE) === 0) {
+      this.playerBaseHp = Math.max(0, this.playerBaseHp - 220);
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 1200 },
+        text: `晴天娃娃滴酸墨水 -220`,
+        durationTicks: 24,
+      });
+    }
+
+    // 4) 推进 Boss tick
+    if (this.activeBoss) {
+      this.activeBoss.contract.onTick(this.activeBoss.state, this.ruleContext);
+      if (this.phase !== 'COMBAT') return;
+    }
+
+    // 5) 推进全部实体状态（清理过期状态、执行 behavior.onTick、检测 REVIVING→ALIVE 转移劫持）
+    const snapshotList = this.entities.slice();
+    for (const entity of snapshotList) {
+      if (entity.lifecycle === 'DEAD' || entity.lifecycle === 'ERASED') continue;
+      if (entity.layer !== 'BATTLEFIELD') continue;
+
+      this.pruneEntityStatuses(entity);
+
+      const wasReviving = entity.lifecycle === 'REVIVING';
+      const behavior = this.behaviors.get(entity.unitId);
+      behavior?.onTick?.(entity, this.ruleContext);
+
+      // 兼容 B01 等在 onTick 自行将 lifecycle 由 REVIVING 切回 ALIVE 的行为
+      if (wasReviving && entity.lifecycle === 'ALIVE') {
+        this.handleReviveCompleted(entity);
+      }
+
+      if (entity.lifecycle !== 'ALIVE') continue;
+      if (entity.tier === 'AVATAR') continue; // 边缘化身静止站桩
+
+      this.stepEntityCombatAi(entity);
+    }
+
+    // 6) 超限视觉合体（10 合 1）并回收对象池
+    mergeOverflowUnits(
+      this.entities,
+      this.unitConfigs,
+      this.pool,
+      this.currentTick,
+      (merged) => {
+        this.ruleContext.emitVisualCue({
+          type: 'TEXT_POP',
+          pos: { x: merged.pos.x, y: merged.pos.y },
+          entityId: merged.entityId,
+          text: `合体 ×${merged.stackCount}`,
+          durationTicks: 24,
+        });
+      },
+    );
+
+    // 7) 捕获 3 秒环形快照
+    this.temporalBuffer.capture(this.currentTick, this.entities);
+
+    // 8) 判定胜负
+    this.checkCombatEnd();
+  }
+
+  /** 导出单帧完整渲染快照（Web Canvas 与未来 Cocos 3.x 共用） */
+  getRenderSnapshot(): RenderSnapshot {
+    const entities: EntityRenderItem[] = this.entities
+      .filter((entity) => entity.lifecycle === 'ALIVE' || entity.lifecycle === 'REVIVING')
+      .map((entity) => ({
+        entityId: entity.entityId,
+        unitId: entity.unitId,
+        faction: entity.faction,
+        layer: entity.layer,
+        lifecycle: entity.lifecycle,
+        pos: { x: entity.pos.x, y: entity.pos.y },
+        hp: entity.hp,
+        maxHp: entity.maxHp,
+        stackCount: entity.stackCount,
+        isUncoordinated: this.ruleContext.hasStatus(entity, 'UNCOORDINATED'),
+        isSoulAnchored: this.ruleContext.hasStatus(entity, 'SOUL_ANCHORED'),
+        uiAnchorSlot: entity.uiAnchorSlot,
+      }));
+
+    const playerAliveCount = entities.filter(
+      (e) => e.faction === 'PLAYER' && e.layer === 'BATTLEFIELD',
+    ).reduce((sum, e) => sum + e.stackCount, 0);
+    const enemyAliveCount = entities.filter(
+      (e) => (e.faction === 'ENEMY' || e.faction === 'BOSS') && e.layer === 'BATTLEFIELD',
+    ).reduce((sum, e) => sum + e.stackCount, 0);
+
+    const bossState = this.activeBoss?.state ?? null;
+    const bossConfig = this.activeBoss?.contract.config ?? null;
+    const warningRemain =
+      bossState?.pendingRedlineTick !== null && bossState?.pendingRedlineTick !== undefined
+        ? Math.max(0, bossState.pendingRedlineTick - this.currentTick)
+        : 0;
+
+    const displayedCountdown =
+      this.phase === 'DRAFT'
+        ? Math.max(0, Math.ceil((this.draftDeadlineTick - this.currentTick) / TICK_RATE))
+        : 0;
+
+    const baseHud: HudViewModel = {
+      phase: this.phase,
+      round: this.round,
+      tick: this.currentTick,
+      player: {
+        label: '我方温室',
+        hp: this.playerBaseHp,
+        maxHp: BASE_MAX_HP,
+        unitCount: playerAliveCount,
+        hearts: this.playerHearts,
+        prosperity: this.playerProsperity,
+      },
+      enemy: {
+        label: this.activeBoss ? this.activeBoss.contract.config.name : '敌方废案',
+        hp: this.enemyBaseHp,
+        maxHp: BASE_MAX_HP,
+        unitCount: enemyAliveCount,
+        hearts: this.enemyHearts,
+        prosperity: this.enemyProsperity,
+      },
+      isHpSwapped: false,
+      speed2xActive: this.speed2xRequested,
+      countdownDisplayedSec: displayedCountdown,
+      draftCards: this.phase === 'DRAFT' ? this.draftCards : [],
+      activeScams: [],
+      ownedSystemIds: this.ownedSystemIds.slice(),
+      bossName: bossConfig ? `${bossConfig.name} · ${bossConfig.subtitle}` : null,
+      bossDisplayedHp: bossState ? bossState.hp : 0,
+      bossMaxHp: bossState ? bossState.maxHp : 0,
+      bossChapterBanner: bossState?.chapterBannerText ?? null,
+      redlineWarningText: warningRemain > 0 ? bossState?.pendingRedlineReason ?? null : null,
+      redlineWarningRemainingTicks: warningRemain,
+    };
+
+    return {
+      tick: this.currentTick,
+      entities,
+      zones: this.zones.filter((zone) => isZoneActive(zone, this.currentTick)),
+      visualCues: this.visualCues.slice(),
+      hud: this.scamController.applyToHudViewModel(baseHud),
+      settlement: this.settlement,
+    };
+  }
+
+  private enterDraftPhase(): void {
+    this.phase = 'DRAFT';
+    this.scamController.resetRoundCounter();
+    this.scamController.removeByType('UI_HIDDEN_AVATAR');
+    this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
+    this.draftDeadlineTick = this.currentTick + DRAFT_DURATION_TICKS;
+    this.refreshDraftCards();
+
+    // 顺境值较高时自动概率触发长腿逃跑牌或墨水涂黑（纯粹基于 rng）
+    if (this.playerProsperity.value >= 40 && this.draftCards.length > 0 && this.rng.chanceBps(6500)) {
+      const idx = this.draftCards.reduce(
+        (best, card, i, arr) => (card.powerScore > arr[best].powerScore ? i : best),
+        0,
+      );
+      const { updatedCard } = this.scamController.triggerRunawayCard(
+        this.currentTick,
+        this.draftCards[idx],
+        this.rng,
+      );
+      this.draftCards[idx] = updatedCard;
+    }
+    if (this.round >= 2 && this.draftCards.length > 1 && this.rng.chanceBps(4500)) {
+      const target = this.rng.pick(this.draftCards);
+      this.scamController.triggerBlackoutCard(this.currentTick, target.cardId);
+    }
+  }
+
+  private refreshDraftCards(): void {
+    const boardCounts: Record<UnitId, number> = {};
+    for (const id of this.playerArmyRoster) {
+      boardCounts[id] = (boardCounts[id] ?? 0) + 1;
+    }
+    this.draftCards = generateDraftOptions({
+      round: this.round,
+      mode: this.mode,
+      deckUnitIds: this.deckUnitIds,
+      unitConfigs: this.unitConfigs,
+      currentBoardCounts: boardCounts,
+      heartsRemaining: this.playerHearts,
+      ownedSystemIds: this.ownedSystemIds,
+      bannedUnitIds: this.bannedUnitIds,
+      prosperityValue: this.playerProsperity.value,
+      rng: this.rng,
+    }).slice();
+  }
+
+  private applyDraftCard(card: CardOption): void {
+    if (card.actionType === 'DRAW_SYSTEM' && card.systemId) {
+      if (this.ownedSystemIds.length < MAX_SYSTEM_SLOTS && !this.ownedSystemIds.includes(card.systemId)) {
+        this.ownedSystemIds.push(card.systemId);
+      }
+      return;
+    }
+    if (!card.unitId) return;
+    this.lastPickedCardUnitId = card.unitId;
+    this.unitPickStats.set(card.unitId, (this.unitPickStats.get(card.unitId) ?? 0) + 1);
+    const copies = Math.max(1, card.spawnCount);
+    for (let i = 0; i < copies; i += 1) {
+      this.playerArmyRoster.push(card.unitId);
+    }
+  }
+
+  private startCombatPhase(): void {
+    const preserveBoss = this.activeBoss;
+    this.clearBattlefield(preserveBoss !== null);
+    this.phase = 'COMBAT';
+    this.combatStartTick = this.currentTick;
+    this.unitDamageStats.clear();
+    this.playerBaseHp = BASE_MAX_HP;
+    this.enemyBaseHp = BASE_MAX_HP;
+    this.playerReviveBlockedThisRound = this.ownedSystemIds.includes('S08');
+
+    // 应用顺境制裁
+    const pending = this.pendingSanctionForNextRound;
+    this.pendingSanctionForNextRound = 'NONE';
+    if (pending === 'SYSTEM_TAKEOVER_GEESE' && this.playerArmyRoster.length > 0) {
+      // 将最贵的大哥替换为 3 只薛定谔的鹅
+      let maxIdx = 0;
+      let maxScore = -1;
+      for (let i = 0; i < this.playerArmyRoster.length; i += 1) {
+        const score = this.unitConfigs.get(this.playerArmyRoster[i])?.powerScore ?? 0;
+        if (score > maxScore) {
+          maxScore = score;
+          maxIdx = i;
+        }
+      }
+      this.playerArmyRoster.splice(maxIdx, 1, 'C03', 'C03', 'C03');
+      this.scamController.triggerFakeAnnouncement(
+        this.currentTick,
+        this.rng,
+        '【系统接管】看你太顺，帮你把大哥换成了 3 只薛定谔的鹅。',
+      );
+    } else if (pending === 'DROP_GATE_BOSS') {
+      this.enemyArmyRoster.push('D02');
+      this.scamController.triggerFakeAnnouncement(
+        this.currentTick,
+        this.rng,
+        '【顺境制裁】中立堵门怪已空降你的出生点！',
+      );
+    } else if (pending === 'HANG_MVP_CORPSE') {
+      this.hangedMvpUnitId = this.lastRoundMvpUnitId ?? this.playerArmyRoster[0] ?? null;
+    }
+
+    // 部署双方常规兵力（最多各 18 个初始单位保证清晰度）
+    const pList = this.playerArmyRoster.filter((id) => !this.bannedUnitIds.includes(id)).slice(0, 18);
+    pList.forEach((unitId, index) => {
+      const col = index % 5;
+      const row = Math.floor(index / 5);
+      this.ruleContext.spawnUnit({
+        unitId,
+        faction: 'PLAYER',
+        pos: {
+          x: 1500 + col * 1450 + this.rng.nextInt(-180, 180),
+          y: PLAYER_SPAWN.y - row * 650,
+        },
+        count: 1,
+      });
+    });
+
+    if (this.mode === 'PVP_DUEL' || this.activeScenario === 'BOSS_LANDLADY') {
+      // 敌方随回合缓慢补兵
+      if (this.round > 1 && this.enemyArmyRoster.length < 14) {
+        const extraId = this.rng.pick(['A01', 'A02', 'B01', 'C02', 'D01', 'D02']);
+        this.enemyArmyRoster.push(extraId);
+      }
+      const eList = this.enemyArmyRoster.slice(0, 16);
+      eList.forEach((unitId, index) => {
+        const col = index % 5;
+        const row = Math.floor(index / 5);
+        this.ruleContext.spawnUnit({
+          unitId,
+          faction: 'ENEMY',
+          pos: {
+            x: 1500 + col * 1450 + this.rng.nextInt(-180, 180),
+            y: ENEMY_SPAWN.y + row * 650,
+          },
+          count: 1,
+        });
+      });
+    }
+
+    // 第 3 回合自动降临【记仇老板娘】增加阴间节奏
+    if (this.activeScenario === 'PVP_STANDARD' && this.round === 3 && !this.activeBoss) {
+      this.spawnBoss('BOSS_LANDLADY');
+    }
+
+    // 初始捕获 1 帧快照
+    this.temporalBuffer.capture(this.currentTick, this.entities);
+  }
+
+  private spawnBoss(bossId: BossId): void {
+    const contract = this.bossContracts.get(bossId);
+    if (!contract) return;
+    const cfg = contract.config;
+    const bossEntity = this.pool.acquire({
+      entityId: this.nextEntityId,
+      unitId: bossId,
+      faction: 'BOSS',
+      originalFaction: 'BOSS',
+      tier: 'BOSS',
+      layer: 'BATTLEFIELD',
+      lifecycle: 'ALIVE',
+      pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 3100 },
+      vel: { x: 0, y: 0 },
+      isMoving: false,
+      hp: cfg.maxHp,
+      maxHp: cfg.maxHp,
+      shield: 0,
+      attack: cfg.attack,
+      attackRange: cfg.attackRange,
+      attackIntervalTicks: cfg.attackIntervalTicks,
+      moveSpeed: cfg.moveSpeed,
+      collisionRadius: cfg.collisionRadius,
+      powerScore: 2500,
+      stackCount: 1,
+      timeScaleBps: BPS_BASE,
+      nextAttackTick: this.currentTick + cfg.attackIntervalTicks,
+      spawnTick: this.currentTick,
+      reviveCount: 0,
+      reviveCompleteTick: null,
+      rewindImmuneUntilTick: 0,
+      possessedCount: 0,
+      targetEntityId: null,
+      statuses: [],
+      customCounters: {},
+      uiAnchorSlot: null,
+    });
+    this.nextEntityId += 1;
+    this.entities.push(bossEntity);
+
+    const state: BossRuntimeState = {
+      bossId,
+      entityId: bossEntity.entityId,
+      phase: 'P1',
+      hp: cfg.maxHp,
+      maxHp: cfg.maxHp,
+      isUncoordinated: cfg.startsUncoordinated,
+      coordinateProgressBps: 0,
+      reformDeadlineTick: null,
+      fakeEmptyHpActive: false,
+      bannedUnitIds: [],
+      immuneSystemIds: [],
+      soulAnchors: [],
+      avatars: [],
+      chapterBannerText: null,
+      pendingRedlineTick: null,
+      pendingRedlineReason: null,
+    };
+
+    this.activeBoss = { contract, state };
+    contract.onEnter(state, this.narrativeLog, this.ruleContext);
+  }
+
+  private stepEntityCombatAi(self: UnitRuntimeState): void {
+    const behavior = this.behaviors.get(self.unitId);
+    const enemies = this.entities.filter(
+      (other) =>
+        other.entityId !== self.entityId &&
+        other.layer === 'BATTLEFIELD' &&
+        other.lifecycle === 'ALIVE' &&
+        other.tier !== 'AVATAR' &&
+        !this.areAllies(self, other),
+    );
+
+    // 无可攻击单位：推进至敌方基地或直接攻城
+    let target: UnitRuntimeState | null = null;
+    if (behavior?.selectTarget) {
+      target = behavior.selectTarget(self, enemies, this.ruleContext);
+    } else {
+      target = this.pickNearestTarget(self, enemies);
+    }
+
+    // 针对 E02 / 普通远程在打 Boss 时也允许锁定边缘化身
+    if (!target && self.faction === 'PLAYER') {
+      const avatars = this.entities.filter(
+        (other) =>
+          other.layer === 'BATTLEFIELD' &&
+          other.lifecycle === 'ALIVE' &&
+          other.tier === 'AVATAR',
+      );
+      if (avatars.length > 0) {
+        target = this.pickNearestTarget(self, avatars);
+      }
+    }
+
+    if (!target) {
+      // 无目标时向敌方基地推进并攻击基地
+      if (self.tier !== 'BOSS' && self.attack > 0 && self.moveSpeed > 0) {
+        const goal = self.faction === 'PLAYER' ? ENEMY_SPAWN : PLAYER_SPAWN;
+        const dist = intDistance(self.pos, goal);
+        if (dist <= Math.max(self.attackRange, 500)) {
+          self.isMoving = false;
+          self.vel.x = 0;
+          self.vel.y = 0;
+          if (this.currentTick >= self.nextAttackTick) {
+            const baseDmg = Math.max(1, self.attack);
+            if (self.faction === 'PLAYER') {
+              this.enemyBaseHp = Math.max(0, this.enemyBaseHp - baseDmg);
+            } else {
+              this.playerBaseHp = Math.max(0, this.playerBaseHp - baseDmg);
+            }
+            this.recordUnitDamage(self.unitId, baseDmg);
+            this.nextAttackSchedule(self);
+          }
+        } else {
+          this.moveTowards(self, goal);
+        }
+      } else {
+        self.isMoving = false;
+        self.vel.x = 0;
+        self.vel.y = 0;
+      }
+      return;
+    }
+
+    self.targetEntityId = target.entityId;
+    const dist = intDistance(self.pos, target.pos);
+    const effectiveRange = self.attackRange + target.collisionRadius;
+
+    if (dist <= effectiveRange) {
+      self.isMoving = false;
+      self.vel.x = 0;
+      self.vel.y = 0;
+      if (this.currentTick >= self.nextAttackTick && self.attack > 0) {
+        const shouldDefaultAttack = behavior?.onBeforeAttack
+          ? behavior.onBeforeAttack(self, target, this.ruleContext)
+          : true;
+        if (shouldDefaultAttack) {
+          this.ruleContext.dispatchDamage(self.entityId, target.entityId, self.attack, ['DIRECT'], 0);
+        }
+        this.nextAttackSchedule(self);
+      }
+    } else if (self.moveSpeed > 0) {
+      this.moveTowards(self, target.pos);
+    } else {
+      self.isMoving = false;
+    }
+  }
+
+  private moveTowards(self: UnitRuntimeState, targetPos: Vec2Int): void {
+    const dx = targetPos.x - self.pos.x;
+    const dy = targetPos.y - self.pos.y;
+    const dist = Math.floor(Math.sqrt(dx * dx + dy * dy));
+    if (dist <= 0) {
+      self.isMoving = false;
+      self.vel.x = 0;
+      self.vel.y = 0;
+      return;
+    }
+
+    let speedBps = self.timeScaleBps;
+    if (this.ruleContext.hasStatus(self, 'SLOWED')) {
+      speedBps = Math.floor((speedBps * 7000) / BPS_BASE);
+    }
+    if (this.ruleContext.hasStatus(self, 'BUFF_HASTE')) {
+      speedBps = Math.floor((speedBps * 13000) / BPS_BASE);
+    }
+    const step = Math.max(10, Math.floor((self.moveSpeed * speedBps) / BPS_BASE));
+    const moveLen = Math.min(dist, step);
+    const vx = Math.floor((dx * moveLen) / dist);
+    const vy = Math.floor((dy * moveLen) / dist);
+
+    self.pos.x = clampInt(self.pos.x + vx, 200, LOGICAL_WIDTH - 200);
+    self.pos.y = clampInt(self.pos.y + vy, 300, LOGICAL_HEIGHT - 300);
+    self.vel.x = vx;
+    self.vel.y = vy;
+    self.isMoving = vx !== 0 || vy !== 0;
+  }
+
+  private nextAttackSchedule(self: UnitRuntimeState): void {
+    let rateBps = self.timeScaleBps;
+    if (this.ruleContext.hasStatus(self, 'BUFF_HASTE')) {
+      rateBps = Math.floor((rateBps * 13000) / BPS_BASE);
+    }
+    const interval = Math.max(4, Math.floor((self.attackIntervalTicks * BPS_BASE) / Math.max(2500, rateBps)));
+    self.nextAttackTick = this.currentTick + interval;
+  }
+
+  private areAllies(a: UnitRuntimeState, b: UnitRuntimeState): boolean {
+    // 失控墨水区预留：IFF_DISABLED 状态导致无差别互殴
+    if (this.ruleContext.hasStatus(a, 'IFF_DISABLED') || this.ruleContext.hasStatus(b, 'IFF_DISABLED')) {
+      return false;
+    }
+    if (a.faction === 'BOSS' || b.faction === 'BOSS') {
+      return a.faction === b.faction || (a.faction === 'BOSS' && b.faction === 'ENEMY') || (a.faction === 'ENEMY' && b.faction === 'BOSS');
+    }
+    return a.faction === b.faction;
+  }
+
+  private pickNearestTarget(
+    self: UnitRuntimeState,
+    candidates: readonly UnitRuntimeState[],
+  ): UnitRuntimeState | null {
+    let best: UnitRuntimeState | null = null;
+    let bestDist = Number.MAX_SAFE_INTEGER;
+    for (const candidate of candidates) {
+      const dist = intDistSq(self.pos, candidate.pos);
+      if (dist < bestDist || (dist === bestDist && best !== null && candidate.entityId < best.entityId)) {
+        best = candidate;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  private handleReviveCompleted(entity: UnitRuntimeState): void {
+    const anchor = this.findSoulAnchorForEntity(entity.entityId);
+    if (anchor) {
+      entity.pos.x = anchor.executionPos.x;
+      entity.pos.y = anchor.executionPos.y;
+      this.ruleContext.emitVisualCue({
+        type: 'ANCHOR_CHAIN',
+        pos: { x: anchor.executionPos.x, y: anchor.executionPos.y },
+        entityId: entity.entityId,
+        text: '灵魂锚点劫持复活！',
+        durationTicks: 30,
+      });
+    }
+    if (this.ruleContext.hasStatus(entity, 'CAUSAL_DEBT')) {
+      const recent = this.debtLedger.getRecentDamage(entity.entityId, this.currentTick, REWIND_WINDOW_TICKS);
+      if (recent > 0) {
+        const debtDamage = Math.max(1, Math.floor((recent * 15000) / BPS_BASE));
+        this.sameTickReviveBlocked.add(entity.entityId);
+        this.ruleContext.dispatchDamage(null, entity.entityId, debtDamage, ['TRUE_DAMAGE', 'CAUSAL_DEBT'], 1);
+      }
+    }
+  }
+
+  private checkCombatEnd(): void {
+    if (this.activeBoss) {
+      const bossEntity = this.getEntity(this.activeBoss.state.entityId);
+      if (!bossEntity || bossEntity.lifecycle === 'DEAD' || bossEntity.lifecycle === 'ERASED') {
+        this.finishCombatRound(true);
+        return;
+      }
+    }
+
+    if (this.playerBaseHp <= 0) {
+      this.finishCombatRound(false);
+      return;
+    }
+    if (this.enemyBaseHp <= 0) {
+      this.finishCombatRound(true);
+      return;
+    }
+
+    if (this.currentTick - this.combatStartTick >= MAX_COMBAT_TICKS) {
+      this.finishCombatRound(this.playerBaseHp >= this.enemyBaseHp);
+    }
+  }
+
+  private finishCombatRound(didWin: boolean): void {
+    if (this.phase === 'ROUND_RESULT' || this.phase === 'MATCH_END') return;
+
+    if (didWin) {
+      this.enemyHearts = Math.max(0, this.enemyHearts - 1);
+    } else {
+      this.playerHearts = Math.max(0, this.playerHearts - 1);
+    }
+
+    // 统计本回合 MVP 兵种
+    let mvpUnitId: UnitId | null = null;
+    let mvpDmg = 0;
+    for (const [unitId, dmg] of this.unitDamageStats) {
+      if (dmg > mvpDmg) {
+        mvpDmg = dmg;
+        mvpUnitId = unitId;
+      }
+    }
+    this.lastRoundMvpUnitId = mvpUnitId;
+
+    const playerUnits = this.entities.filter(
+      (e) => e.faction === 'PLAYER' && e.lifecycle === 'ALIVE' && e.layer === 'BATTLEFIELD',
+    );
+    const enemyUnits = this.entities.filter(
+      (e) => (e.faction === 'ENEMY' || e.faction === 'BOSS') && e.lifecycle === 'ALIVE' && e.layer === 'BATTLEFIELD',
+    );
+
+    const playerPower = playerUnits.reduce((sum, u) => sum + u.powerScore, 0);
+    const enemyPower = enemyUnits.reduce((sum, u) => sum + u.powerScore, 0);
+
+    const prosperityResult = updateProsperity(this.playerProsperity, {
+      round: this.round,
+      didWin,
+      playerPower,
+      enemyPower,
+      survivingUnits: playerUnits.reduce((s, u) => s + u.stackCount, 0),
+      enemySurvivingUnits: enemyUnits.reduce((s, u) => s + u.stackCount, 0),
+      triggeredUIScamCount: this.scamController.getTriggeredCount(),
+    });
+    this.playerProsperity = prosperityResult.nextState;
+    if (prosperityResult.sanctionTriggered !== 'NONE') {
+      this.pendingSanctionForNextRound = prosperityResult.sanctionTriggered;
+    }
+
+    // 败者抽 3 选 1 残缺系统（若基地挂着灵魂锚点，则封锁 1 回合）
+    const baseAnchored = this.soulAnchors.some(
+      (anchor) => anchor.targetEntityId === 'PLAYER_BASE' && anchor.expiresTick > this.currentTick,
+    );
+    if (!didWin && baseAnchored) {
+      this.systemLockUntilRound = this.round + 1;
+    }
+
+    const canOfferSystem =
+      !didWin &&
+      this.round >= this.systemLockUntilRound &&
+      this.ownedSystemIds.length < MAX_SYSTEM_SLOTS;
+    const unowned = SYSTEM_CONFIGS.filter((sys) => !this.ownedSystemIds.includes(sys.id));
+    const offeredSystemIds = canOfferSystem
+      ? this.rng.shuffle(unowned).slice(0, 3).map((sys) => sys.id)
+      : [];
+
+    // 更新并持久化叙事层日志
+    this.updateAndSaveNarrativeLog(didWin);
+
+    const matchEnded = this.playerHearts <= 0 || this.enemyHearts <= 0;
+    this.phase = matchEnded ? 'MATCH_END' : 'ROUND_RESULT';
+
+    const exhibit =
+      !didWin && DEATH_EXHIBITS.length > 0 ? this.rng.pick(DEATH_EXHIBITS) : null;
+
+    this.settlement = {
+      round: this.round,
+      matchEnded,
+      didWin,
+      playerHearts: this.playerHearts,
+      enemyHearts: this.enemyHearts,
+      mvpUnitId,
+      mvpUnitName: mvpUnitId ? this.unitConfigs.get(mvpUnitId)?.name ?? mvpUnitId : null,
+      prosperityDelta: prosperityResult.delta,
+      sanctionLabel: SANCTION_LABELS[prosperityResult.sanctionTriggered],
+      traitorLabel:
+        this.scamController.getTriggeredCount() >= 2 ? '本局整活内鬼' : null,
+      offeredSystemIds,
+      exhibitTitle: exhibit ? exhibit.title : null,
+    };
+
+    // 若本回合击败 Boss，清空 activeBoss 引用
+    if (didWin && this.activeBoss) {
+      this.scamController.removeByType('UI_HIDDEN_AVATAR');
+      this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
+      this.activeBoss = null;
+    }
+  }
+
+  private triggerEnemyOverloadRadarResponse(): void {
+    const radars = this.entities.filter(
+      (e) => e.unitId === 'E02' && e.lifecycle === 'ALIVE' && e.faction === 'ENEMY',
+    );
+    if (radars.length === 0) return;
+    const healPer = this.unitConfigs.get('E02')?.params.healPerTrigger ?? 80;
+    for (const ally of this.entities) {
+      if (ally.lifecycle === 'ALIVE' && ally.faction === 'ENEMY') {
+        this.ruleContext.healEntity(ally.entityId, healPer, radars[0].entityId);
+        this.ruleContext.applyStatus(ally.entityId, {
+          type: 'BUFF_HASTE',
+          sourceEntityId: radars[0].entityId,
+          expiresTick: this.currentTick + 40,
+          value: 500,
+          stacks: 1,
+        });
+      }
+    }
+  }
+
+  private recordUnitDamage(unitId: UnitId, amount: number): void {
+    this.unitDamageStats.set(unitId, (this.unitDamageStats.get(unitId) ?? 0) + amount);
+  }
+
+  private clearBattlefield(keepBoss = false): void {
+    const keptBossEntityId = keepBoss ? this.activeBoss?.state.entityId ?? null : null;
+    const nextEntities: UnitRuntimeState[] = [];
+    for (const entity of this.entities) {
+      if (keptBossEntityId !== null && entity.entityId === keptBossEntityId) {
+        nextEntities.push(entity);
+      } else {
+        this.pool.release(entity);
+      }
+    }
+    this.entities = nextEntities;
+    this.zones.length = 0;
+    this.visualCues.length = 0;
+    this.soulAnchors.length = 0;
+    this.temporalBuffer.clear();
+    this.debtLedger.clear();
+    if (!keepBoss) {
+      this.activeBoss = null;
+    }
+  }
+
+  private pruneVisualCues(): void {
+    let writeIdx = 0;
+    for (let i = 0; i < this.visualCues.length; i += 1) {
+      const cue = this.visualCues[i];
+      if (this.currentTick < cue.tick + cue.durationTicks) {
+        this.visualCues[writeIdx] = cue;
+        writeIdx += 1;
+      }
+    }
+    this.visualCues.length = writeIdx;
+  }
+
+  private pruneZones(): void {
+    let writeIdx = 0;
+    for (let i = 0; i < this.zones.length; i += 1) {
+      const zone = this.zones[i];
+      if (isZoneActive(zone, this.currentTick)) {
+        this.zones[writeIdx] = zone;
+        writeIdx += 1;
+      }
+    }
+    this.zones.length = writeIdx;
+  }
+
+  private pruneSoulAnchors(): void {
+    let writeIdx = 0;
+    for (let i = 0; i < this.soulAnchors.length; i += 1) {
+      const anchor = this.soulAnchors[i];
+      if (anchor.expiresTick < 0 || anchor.expiresTick > this.currentTick) {
+        this.soulAnchors[writeIdx] = anchor;
+        writeIdx += 1;
+      }
+    }
+    this.soulAnchors.length = writeIdx;
+  }
+
+  private pruneEntityStatuses(entity: UnitRuntimeState): void {
+    let writeIdx = 0;
+    for (let i = 0; i < entity.statuses.length; i += 1) {
+      const status = entity.statuses[i];
+      if (status.expiresTick < 0 || status.expiresTick > this.currentTick) {
+        entity.statuses[writeIdx] = status;
+        writeIdx += 1;
+      }
+    }
+    entity.statuses.length = writeIdx;
+  }
+
+  private getEntity(entityId: EntityId): UnitRuntimeState | null {
+    for (const entity of this.entities) {
+      if (entity.entityId === entityId) return entity;
+    }
+    return null;
+  }
+
+  private getBossInfo(entityId: EntityId): { contract: BossContract; state: BossRuntimeState } | null {
+    if (this.activeBoss && this.activeBoss.state.entityId === entityId) {
+      return this.activeBoss;
+    }
+    return null;
+  }
+
+  private findSoulAnchorForEntity(entityId: EntityId): SoulAnchorState | null {
+    for (const anchor of this.soulAnchors) {
+      if (
+        anchor.targetEntityId === entityId &&
+        (anchor.expiresTick < 0 || anchor.expiresTick > this.currentTick)
+      ) {
+        return anchor;
+      }
+    }
+    return null;
+  }
+
+  private isInEnemyAntiGimmickField(entity: UnitRuntimeState): boolean {
+    for (const zone of this.zones) {
+      if (zone.type !== 'ANTI_GIMMICK') continue;
+      if (!isZoneActive(zone, this.currentTick)) continue;
+      if (zone.faction === entity.faction) continue;
+      if (isInsideZone(entity.pos, zone)) return true;
+    }
+    return false;
+  }
+
+  private isReadOnlyBlocked(entity: UnitRuntimeState): boolean {
+    if (this.ruleContext.hasStatus(entity, 'READ_ONLY')) return true;
+    return this.ruleContext.getZonesAt(entity.pos, 'READ_ONLY').length > 0;
+  }
+
+  private loadNarrativeLog(): NarrativeLogSummary {
+    if (!this.platform) return createEmptyNarrativeLog();
+    return this.platform.getStorage<NarrativeLogSummary>(NARRATIVE_LOG_STORAGE_KEY) ?? createEmptyNarrativeLog();
+  }
+
+  private updateAndSaveNarrativeLog(didWin: boolean): void {
+    let mostUsed = this.narrativeLog.mostUsedUnit;
+    let bestCount = 0;
+    for (const [id, count] of this.unitPickStats) {
+      if (count > bestCount) {
+        bestCount = count;
+        mostUsed = id;
+      }
+    }
+    this.narrativeLog = {
+      totalMatches: this.narrativeLog.totalMatches + 1,
+      consecutiveLossesToBoss:
+        !didWin && this.activeBoss ? this.narrativeLog.consecutiveLossesToBoss + 1 : didWin ? 0 : this.narrativeLog.consecutiveLossesToBoss,
+      mostUsedUnit: mostUsed,
+      lastDeathCard: !didWin ? this.lastPickedCardUnitId ?? this.narrativeLog.lastDeathCard : this.narrativeLog.lastDeathCard,
+      winRateDeck: didWin ? this.playerArmyRoster.slice(0, 6) : this.narrativeLog.winRateDeck,
+    };
+    this.platform?.setStorage(NARRATIVE_LOG_STORAGE_KEY, this.narrativeLog);
+  }
+
+  private buildRuleContext(): RuleContext {
+    const engine = this;
+    return {
+      get tick(): number {
+        return engine.currentTick;
+      },
+      get round(): number {
+        return engine.round;
+      },
+      get mode(): MatchMode {
+        return engine.mode;
+      },
+      get rng(): SeededRNG {
+        return engine.rng;
+      },
+      getEntity(entityId: EntityId): UnitRuntimeState | null {
+        return engine.getEntity(entityId);
+      },
+      getAllEntities(): readonly UnitRuntimeState[] {
+        return engine.entities;
+      },
+      getAliveEntities(faction?: Faction): readonly UnitRuntimeState[] {
+        return engine.entities.filter(
+          (entity) =>
+            entity.lifecycle === 'ALIVE' && (faction === undefined || entity.faction === faction),
+        );
+      },
+      getUnitConfig(unitId: UnitId): UnitConfig | null {
+        return engine.unitConfigs.get(unitId) ?? null;
+      },
+      getZones(type?: ZoneType): readonly ZoneState[] {
+        return engine.zones.filter(
+          (zone) => (type === undefined || zone.type === type) && isZoneActive(zone, engine.currentTick),
+        );
+      },
+      getZonesAt(pos: Vec2Int, type?: ZoneType): readonly ZoneState[] {
+        return engine.zones.filter(
+          (zone) =>
+            (type === undefined || zone.type === type) &&
+            isZoneActive(zone, engine.currentTick) &&
+            isInsideZone(pos, zone),
+        );
+      },
+      getFactionSpawnPoint(faction: PlayableFaction): Vec2Int {
+        const pt = faction === 'PLAYER' ? PLAYER_SPAWN : ENEMY_SPAWN;
+        return { x: pt.x, y: pt.y };
+      },
+      spawnUnit(req: SpawnRequest): readonly UnitRuntimeState[] {
+        const config = engine.unitConfigs.get(req.unitId) ?? PHASE1_UNITS[0];
+        const count = Math.max(0, req.count ?? 1);
+        const created: UnitRuntimeState[] = [];
+        for (let i = 0; i < count; i += 1) {
+          const offsetX = count > 1 ? (i % 4) * 140 - 210 : 0;
+          const entity = engine.pool.acquire({
+            entityId: engine.nextEntityId,
+            unitId: config.id,
+            faction: req.faction,
+            originalFaction: req.faction,
+            tier: req.tierOverride ?? config.tier,
+            layer: req.layer ?? 'BATTLEFIELD',
+            lifecycle: 'ALIVE',
+            pos: {
+              x: clampInt(req.pos.x + offsetX, 200, LOGICAL_WIDTH - 200),
+              y: clampInt(req.pos.y, 300, LOGICAL_HEIGHT - 300),
+            },
+            vel: { x: 0, y: 0 },
+            isMoving: false,
+            hp: config.stats.maxHp,
+            maxHp: config.stats.maxHp,
+            shield: 0,
+            attack: config.stats.attack,
+            attackRange: config.stats.attackRange,
+            attackIntervalTicks: config.stats.attackIntervalTicks,
+            moveSpeed: config.stats.moveSpeed,
+            collisionRadius: config.stats.collisionRadius,
+            powerScore: config.powerScore,
+            stackCount: 1,
+            timeScaleBps: BPS_BASE,
+            nextAttackTick: engine.currentTick + config.stats.attackIntervalTicks,
+            spawnTick: engine.currentTick,
+            reviveCount: 0,
+            reviveCompleteTick: null,
+            rewindImmuneUntilTick: 0,
+            possessedCount: 0,
+            targetEntityId: null,
+            statuses: req.initialStatuses
+              ? req.initialStatuses.map((s) => ({ ...s, appliedTick: engine.currentTick }))
+              : [],
+            customCounters: {},
+            uiAnchorSlot: req.uiAnchorSlot ?? null,
+          });
+          engine.nextEntityId += 1;
+          engine.entities.push(entity);
+          created.push(entity);
+
+          // 同步执行 onSpawn（确保 D02 落地瞬移 + 30 ticks 无敌立刻生效）
+          engine.behaviors.get(entity.unitId)?.onSpawn?.(entity, engine.ruleContext);
+        }
+        return created;
+      },
+      spawnZone(zone: Omit<ZoneState, 'zoneId' | 'createdTick'>): ZoneState {
+        const created: ZoneState = {
+          ...zone,
+          zoneId: engine.nextZoneId,
+          createdTick: engine.currentTick,
+        };
+        engine.nextZoneId += 1;
+        engine.zones.push(created);
+        return created;
+      },
+      applyStatus(
+        targetEntityId: EntityId,
+        status: Omit<StatusEffectState, 'appliedTick'>,
+      ): boolean {
+        const target = engine.getEntity(targetEntityId);
+        if (!target || target.lifecycle === 'ERASED') return false;
+        const applied: StatusEffectState = { ...status, appliedTick: engine.currentTick };
+        const existingIdx = target.statuses.findIndex((s) => s.type === applied.type);
+        if (existingIdx >= 0) {
+          target.statuses[existingIdx] = applied;
+        } else {
+          target.statuses.push(applied);
+        }
+        return true;
+      },
+      removeStatus(targetEntityId: EntityId, type: StatusEffectType): void {
+        const target = engine.getEntity(targetEntityId);
+        if (!target) return;
+        target.statuses = target.statuses.filter((s) => s.type !== type);
+      },
+      hasStatus(entity: UnitRuntimeState, type: StatusEffectType): boolean {
+        return entity.statuses.some(
+          (status) =>
+            status.type === type &&
+            (status.expiresTick < 0 || status.expiresTick > engine.currentTick),
+        );
+      },
+      dispatchDamage(
+        sourceEntityId: EntityId | null,
+        targetEntityId: EntityId,
+        amount: number,
+        flags: readonly DamageFlag[],
+        propagationDepth: 0 | 1 = 0,
+      ): DamageEvent {
+        const event: DamageEvent = {
+          eventId: engine.nextDamageEventId,
+          sourceEntityId,
+          targetEntityId,
+          originalAmount: amount,
+          amount,
+          propagationDepth,
+          flags: new Set<DamageFlag>(flags),
+          cancelled: false,
+          convertedToHeal: false,
+          tick: engine.currentTick,
+        };
+        engine.nextDamageEventId += 1;
+
+        return engine.pipeline.resolveDamage(event, engine.ruleContext, {
+          getBehavior: (unitId) => engine.behaviors.get(unitId) ?? null,
+          getBossContract: (entityId) => engine.getBossInfo(entityId),
+          isInEnemyAntiGimmickField: (entity) => engine.isInEnemyAntiGimmickField(entity),
+          isReadOnlyBlocked: (entity) => engine.isReadOnlyBlocked(entity),
+          isFactionReviveBlocked: (faction) =>
+            faction === 'PLAYER' && engine.playerReviveBlockedThisRound,
+          isSameTickReviveBlocked: (entityId) => engine.sameTickReviveBlocked.has(entityId),
+          recordDamageDealt: (srcId, dmg) => {
+            if (srcId === null) return;
+            const src = engine.getEntity(srcId);
+            if (src && src.faction === 'PLAYER') {
+              engine.recordUnitDamage(src.unitId, dmg);
+            }
+          },
+          debtLedger: engine.debtLedger,
+          onUnitDied: (victim) => {
+            if (victim.tier === 'BOSS' && engine.activeBoss?.state.entityId === victim.entityId) {
+              engine.finishCombatRound(true);
+            }
+          },
+          onUnitErased: (victim, reason) => {
+            engine.ruleContext.emitVisualCue({
+              type: 'TEXT_POP',
+              pos: { x: victim.pos.x, y: victim.pos.y },
+              entityId: victim.entityId,
+              text: `存在抹除 (${reason})`,
+              durationTicks: 30,
+            });
+          },
+        });
+      },
+      healEntity(
+        targetEntityId: EntityId,
+        amount: number,
+        _sourceEntityId: EntityId | null,
+      ): number {
+        const target = engine.getEntity(targetEntityId);
+        if (!target || target.lifecycle !== 'ALIVE') return 0;
+        if (engine.isReadOnlyBlocked(target)) return 0;
+        const requested = Math.max(0, Math.floor(amount));
+        const healed = Math.min(requested, Math.max(0, target.maxHp - target.hp));
+        target.hp += healed;
+        return healed;
+      },
+      eraseEntity(targetEntityId: EntityId, _reason: string): boolean {
+        const target = engine.getEntity(targetEntityId);
+        if (!target || target.lifecycle === 'ERASED') return false;
+        target.hp = 0;
+        target.lifecycle = 'ERASED';
+        target.reviveCompleteTick = null;
+        return true;
+      },
+      emitScamEvent(event: UIScamEvent): void {
+        engine.scamController.emitEvent(event);
+      },
+      emitVisualCue(cue: Omit<VisualCueEvent, 'cueId' | 'tick'>): void {
+        engine.visualCues.push({
+          ...cue,
+          cueId: engine.nextCueId,
+          tick: engine.currentTick,
+        });
+        engine.nextCueId += 1;
+      },
+    };
+  }
+}

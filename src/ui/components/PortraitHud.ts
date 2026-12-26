@@ -297,7 +297,8 @@ export class PortraitHud {
       this.redlineBarEl.style.display = 'none';
     }
 
-    this.swapHintEl.style.display = hud.isHpSwapped ? 'block' : 'none';
+    // 血条互换期间不做剧透文字提示，仅切换 .hud-hp-swapped 供轻量视觉故障效果使用
+    this.swapHintEl.style.display = 'none';
     this.element.classList.toggle('hud-hp-swapped', hud.isHpSwapped);
 
     setText(this.speedBtn, hud.speed2xActive ? '2x 加速：开' : '2x 加速：关');

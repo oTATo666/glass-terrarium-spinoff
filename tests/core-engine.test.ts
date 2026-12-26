@@ -1,0 +1,383 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BattleEngine,
+  CausalDebtLedger,
+  EntityPool,
+  TemporalBuffer,
+  mergeOverflowUnits,
+} from '@/core';
+import { UNIT_CONFIG_MAP } from '@/data';
+import { createDouyinMockAdapter } from '@/mocks/douyinMock';
+
+describe('确定性主循环与重放', () => {
+  it('同 seed + 同指令序列运行 200 ticks 快照 100% 一致', () => {
+    const run = () => {
+      const engine = new BattleEngine({ seed: 777777, platform: createDouyinMockAdapter() });
+      const cards = engine.getRenderSnapshot().hud.draftCards;
+      expect(cards.length).toBeGreaterThan(0);
+      engine.dispatchCommand({ type: 'SELECT_CARD', cardId: cards[0].cardId, tick: engine.tick });
+      for (let i = 0; i < 200; i += 1) {
+        engine.stepTick();
+      }
+      return engine.getRenderSnapshot();
+    };
+
+    const a = run();
+    const b = run();
+    expect(a.tick).toBe(200);
+    expect(a.hud).toEqual(b.hud);
+    expect(a.entities).toEqual(b.entities);
+    expect(a.zones).toEqual(b.zones);
+  });
+});
+
+describe('8 阶段规则拦截链（RulePipeline）', () => {
+  it('REDLINE 穿透无敌、锁血、无坐标态并彻底 ERASED', () => {
+    const engine = new BattleEngine({ seed: 101 });
+    engine.startScenario('BOSS_HIVE');
+    const ctx = engine.getRuleContext();
+    const [unit] = ctx.spawnUnit({ unitId: 'B01', faction: 'PLAYER', pos: { x: 4500, y: 9000 } });
+    ctx.applyStatus(unit.entityId, {
+      type: 'INVINCIBLE',
+      sourceEntityId: null,
+      expiresTick: -1,
+      value: 1,
+      stacks: 1,
+    });
+    ctx.applyStatus(unit.entityId, {
+      type: 'HP_LOCKED',
+      sourceEntityId: null,
+      expiresTick: -1,
+      value: 1,
+      stacks: 1,
+    });
+    ctx.applyStatus(unit.entityId, {
+      type: 'UNCOORDINATED',
+      sourceEntityId: null,
+      expiresTick: -1,
+      value: 1,
+      stacks: 1,
+    });
+
+    const event = ctx.dispatchDamage(null, unit.entityId, 99999, ['REDLINE'], 0);
+    expect(event.cancelled).toBe(true);
+    expect(event.cancelReason).toBe('ABSOLUTE_REDLINE_ERASED');
+    expect(unit.lifecycle).toBe('ERASED');
+    expect(unit.hp).toBe(0);
+  });
+
+  it('A05 维度保安禁花活领域破除 D02 无敌与 C03 薛定谔鹅分裂', () => {
+    const engine = new BattleEngine({ seed: 202 });
+    engine.startScenario('PVP_STANDARD');
+    const ctx = engine.getRuleContext();
+    const [guard] = ctx.spawnUnit({ unitId: 'A05', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
+    const [camper] = ctx.spawnUnit({ unitId: 'D02', faction: 'ENEMY', pos: { x: 4500, y: 8000 } });
+    // 将 D02 拉回领域内测试破无敌
+    camper.pos.x = guard.pos.x + 100;
+    camper.pos.y = guard.pos.y + 100;
+    expect(ctx.hasStatus(camper, 'INVINCIBLE')).toBe(true);
+
+    const dmg = ctx.dispatchDamage(guard.entityId, camper.entityId, 200, ['DIRECT'], 0);
+    expect(dmg.cancelled).toBe(false);
+    expect(camper.hp).toBe(camper.maxHp - 200);
+
+    // 鹅在敌方禁花活领域内受击不会免疫分裂或暴毙，而是正常扣血
+    const [goose] = ctx.spawnUnit({ unitId: 'C03', faction: 'ENEMY', pos: { x: 4500, y: 8100 } });
+    const beforeCount = ctx.getAliveEntities('ENEMY').filter((e) => e.unitId === 'C03').length;
+    const gooseDmg = ctx.dispatchDamage(guard.entityId, goose.entityId, 100, ['DIRECT'], 0);
+    expect(gooseDmg.cancelled).toBe(false);
+    expect(goose.hp).toBe(goose.maxHp - 100);
+    expect(ctx.getAliveEntities('ENEMY').filter((e) => e.unitId === 'C03').length).toBe(beforeCount);
+  });
+
+  it('CAUSAL_INVERTED（Stage 3）严格早于 A02 镜面反伤（Stage 5），且双 A02 不死循环', () => {
+    const engine = new BattleEngine({ seed: 303 });
+    const ctx = engine.getRuleContext();
+    const [attacker] = ctx.spawnUnit({ unitId: 'A02', faction: 'PLAYER', pos: { x: 3000, y: 8000 } });
+    const [defender] = ctx.spawnUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 3500, y: 8000 } });
+
+    // 先验证因果倒置短路反伤
+    defender.hp = 1000;
+    ctx.applyStatus(attacker.entityId, {
+      type: 'CAUSAL_INVERTED',
+      sourceEntityId: null,
+      expiresTick: -1,
+      value: 1,
+      stacks: 1,
+    });
+    const inverted = ctx.dispatchDamage(attacker.entityId, defender.entityId, 300, ['DIRECT'], 0);
+    expect(inverted.convertedToHeal).toBe(true);
+    expect(defender.hp).toBe(1300);
+    expect(attacker.hp).toBe(attacker.maxHp);
+
+    // 移除倒置后互殴，反伤只发生 1 跳（depth=1 不再反回）
+    ctx.removeStatus(attacker.entityId, 'CAUSAL_INVERTED');
+    const atkBefore = attacker.hp;
+    const defBefore = defender.hp;
+    ctx.dispatchDamage(attacker.entityId, defender.entityId, 200, ['DIRECT'], 0);
+    expect(defender.hp).toBe(defBefore - 200);
+    expect(attacker.hp).toBe(atkBefore - 160);
+  });
+});
+
+describe('3 秒快照回溯、灵魂锚点与因果债', () => {
+  it('回溯可打断复活、还原夺舍阵营、被灵魂锚点劫持落点、结算因果债并触发 2 秒免疫', () => {
+    const engine = new BattleEngine({ seed: 404 });
+    const ctx = engine.getRuleContext();
+    const buffer = new TemporalBuffer(60);
+    const ledger = new CausalDebtLedger();
+
+    const [target] = ctx.spawnUnit({ unitId: 'B01', faction: 'PLAYER', pos: { x: 2000, y: 12000 } });
+    buffer.capture(10, [target]);
+
+    // 模拟被夺舍 + 移动 + 承伤 + 进入复活读条
+    target.faction = 'ENEMY';
+    target.pos.x = 6000;
+    target.pos.y = 4000;
+    target.hp = 500;
+    ledger.recordDamage(target.entityId, 30, 200);
+    ctx.applyStatus(target.entityId, {
+      type: 'CAUSAL_DEBT',
+      sourceEntityId: null,
+      expiresTick: 200,
+      value: 15000,
+      stacks: 1,
+    });
+
+    const report1 = buffer.rewindEntities({
+      currentTick: 40,
+      rewindTicks: 30,
+      targets: [target],
+      ctx,
+      debtLedger: ledger,
+      getSoulAnchor: () => ({
+        anchorId: 1,
+        targetEntityId: target.entityId,
+        ownerFaction: 'BOSS',
+        executionPos: { x: 4500, y: 3100 },
+        appliedTick: 0,
+        expiresTick: 200,
+      }),
+      isReadOnlyBlocked: () => false,
+      setSameTickReviveBlocked: () => {},
+      settleDebtOnRewind: false,
+    });
+
+    expect(report1.rewoundCount).toBe(1);
+    expect(report1.hijackedCount).toBe(1);
+    expect(report1.factionRestoredCount).toBe(1);
+    expect(report1.debtSettledTotal).toBe(300); // 200 * 1.5
+    expect(target.faction).toBe('PLAYER');
+    expect(target.pos).toEqual({ x: 4500, y: 3100 });
+    expect(target.rewindImmuneUntilTick).toBe(80);
+
+    // 免疫窗口内再次回溯必须跳过（防双时间猫死循环）
+    const report2 = buffer.rewindEntities({
+      currentTick: 50,
+      rewindTicks: 30,
+      targets: [target],
+      ctx,
+      debtLedger: ledger,
+      getSoulAnchor: () => null,
+      isReadOnlyBlocked: () => false,
+      setSameTickReviveBlocked: () => {},
+      settleDebtOnRewind: true,
+    });
+    expect(report2.rewoundCount).toBe(0);
+  });
+});
+
+describe('C04 夺舍权限边界与 EntityPool 10 合 1', () => {
+  it('C04 可夺舍普通单位，但对 BOSS 与同族 C04 免疫', () => {
+    const engine = new BattleEngine({ seed: 505 });
+    const ctx = engine.getRuleContext();
+
+    const [slime1] = ctx.spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
+    const [grunt] = ctx.spawnUnit({ unitId: 'B01', faction: 'ENEMY', pos: { x: 4500, y: 8100 } });
+    ctx.dispatchDamage(grunt.entityId, slime1.entityId, 9999, ['DIRECT'], 0);
+    expect(slime1.lifecycle).toBe('DEAD');
+    expect(grunt.faction).toBe('PLAYER');
+    expect(grunt.possessedCount).toBe(1);
+
+    // 同族互杀不夺舍
+    const [slime2] = ctx.spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4600, y: 8000 } });
+    const [enemySlime] = ctx.spawnUnit({ unitId: 'C04', faction: 'ENEMY', pos: { x: 4600, y: 8100 } });
+    ctx.dispatchDamage(enemySlime.entityId, slime2.entityId, 9999, ['DIRECT'], 0);
+    expect(enemySlime.faction).toBe('ENEMY');
+
+    // Boss 天然免疫夺舍
+    engine.startScenario('BOSS_HIVE');
+    const hiveState = engine.getActiveBossState();
+    expect(hiveState).not.toBeNull();
+    const [slime3] = engine.getRuleContext().spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4500, y: 3100 } });
+    engine.getRuleContext().dispatchDamage(hiveState!.entityId, slime3.entityId, 9999, ['DIRECT'], 0);
+    const bossEntity = engine.getRuleContext().getEntity(hiveState!.entityId);
+    expect(bossEntity?.faction).toBe('BOSS');
+  });
+
+  it('EntityPool 与 mergeOverflowUnits 在 25 只鹅时确定性 10 合 1 并复用对象池', () => {
+    const engine = new BattleEngine({ seed: 606 });
+    const pool = new EntityPool();
+    const entities = [];
+    for (let i = 1; i <= 25; i += 1) {
+      const config = UNIT_CONFIG_MAP.get('C03')!;
+      entities.push(
+        pool.acquire({
+          entityId: i,
+          unitId: 'C03',
+          faction: 'PLAYER',
+          originalFaction: 'PLAYER',
+          tier: 'MINION',
+          layer: 'BATTLEFIELD',
+          lifecycle: 'ALIVE',
+          pos: { x: 4500, y: 8000 },
+          vel: { x: 0, y: 0 },
+          isMoving: false,
+          hp: config.stats.maxHp,
+          maxHp: config.stats.maxHp,
+          shield: 0,
+          attack: config.stats.attack,
+          attackRange: config.stats.attackRange,
+          attackIntervalTicks: config.stats.attackIntervalTicks,
+          moveSpeed: config.stats.moveSpeed,
+          collisionRadius: config.stats.collisionRadius,
+          powerScore: config.powerScore,
+          stackCount: 1,
+          timeScaleBps: 10000,
+          nextAttackTick: 20,
+          spawnTick: 0,
+          reviveCount: 0,
+          reviveCompleteTick: null,
+          rewindImmuneUntilTick: 0,
+          possessedCount: 0,
+          targetEntityId: null,
+          statuses: [],
+          customCounters: {},
+          uiAnchorSlot: null,
+        }),
+      );
+    }
+
+    const mergedEvents: number[] = [];
+    const removed = mergeOverflowUnits(
+      entities,
+      UNIT_CONFIG_MAP,
+      pool,
+      1,
+      (merged) => mergedEvents.push(merged.stackCount),
+    );
+    expect(removed).toBe(9);
+    expect(entities).toHaveLength(16);
+    expect(mergedEvents).toEqual([10]);
+    expect(pool.getStats().pooled).toBe(9);
+    expect(engine.getScenario()).toBe('PVP_STANDARD');
+  });
+});
+
+describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
+  it('逃跑卡牌最多躲 2 次且落在安全视口，假广告 60 ticks 自动关闭，血条互换不改真血量', () => {
+    const engine = new BattleEngine({ seed: 707 });
+    engine.debugTriggerScam('RUNAWAY_CARD');
+    const cardBefore = engine.getRenderSnapshot().hud.draftCards.find((c) => c.dodgeRemaining > 0)!;
+    expect(cardBefore).toBeDefined();
+
+    // 第一次点击被躲避
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: cardBefore.cardId, tick: engine.tick });
+    expect(engine.getPhase()).toBe('DRAFT');
+    const runaway = engine
+      .getRenderSnapshot()
+      .hud.activeScams.find((s) => s.type === 'RUNAWAY_CARD');
+    expect(runaway?.type).toBe('RUNAWAY_CARD');
+    if (runaway?.type === 'RUNAWAY_CARD') {
+      expect(runaway.nextNormX).toBeGreaterThanOrEqual(0.08);
+      expect(runaway.nextNormX).toBeLessThanOrEqual(0.92);
+      expect(runaway.nextNormY).toBeGreaterThanOrEqual(0.08);
+      expect(runaway.nextNormY).toBeLessThanOrEqual(0.92);
+    }
+
+    // 第二次点击被躲避后剩余 0
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: cardBefore.cardId, tick: engine.tick });
+    expect(engine.getPhase()).toBe('DRAFT');
+
+    // 第三次点击必然成功选中进入战斗
+    engine.dispatchCommand({ type: 'SELECT_CARD', cardId: cardBefore.cardId, tick: engine.tick });
+    expect(engine.getPhase()).toBe('COMBAT');
+
+    // 假广告 60 ticks 自动关闭
+    engine.debugTriggerScam('FAKE_AD_POPUP');
+    expect(engine.getRenderSnapshot().hud.activeScams.some((s) => s.type === 'FAKE_AD_POPUP')).toBe(true);
+    for (let i = 0; i < 61; i += 1) engine.stepTick();
+    expect(engine.getRenderSnapshot().hud.activeScams.some((s) => s.type === 'FAKE_AD_POPUP')).toBe(false);
+
+    // 血条互换只改视图模型
+    engine.debugTriggerScam('HP_BAR_SWAP');
+    expect(engine.getRenderSnapshot().hud.isHpSwapped).toBe(true);
+    // 单方面 2 倍速仅改敌方实体 timeScaleBps
+    engine.debugTriggerScam('UNILATERAL_SPEED_UP');
+    engine.stepTick();
+    const enemyUnits = engine.getRuleContext().getAliveEntities('ENEMY');
+    if (enemyUnits.length > 0) {
+      expect(enemyUnits[0].timeScaleBps).toBe(20000);
+    }
+  });
+
+  it('记仇老板娘：破框吞牌 + P2 假空血 + 30 tick 红线预警', () => {
+    const engine = new BattleEngine({ seed: 808 });
+    engine.startScenario('BOSS_LANDLADY');
+    const draftSnap = engine.getRenderSnapshot();
+    expect(draftSnap.hud.draftCards.length).toBeLessThanOrEqual(2);
+    expect(draftSnap.hud.bossChapterBanner).not.toBeNull();
+
+    const bossState = engine.getActiveBossState()!;
+    engine.getRuleContext().dispatchDamage(null, bossState.entityId, 9999, ['DIRECT'], 0);
+    expect(bossState.phase).toBe('P2');
+    expect(bossState.fakeEmptyHpActive).toBe(true);
+    expect(engine.getRenderSnapshot().hud.bossDisplayedHp).toBe(0);
+    expect(engine.getRenderSnapshot().hud.redlineWarningRemainingTicks).toBe(30);
+  });
+
+  it('废案母巢：E02 破无坐标态 + P2 点爆 3 化身击杀 / 超时满血复活免疫系统', () => {
+    // 场景 A：E02 破无坐标态 + 点爆 3 化身彻底击杀
+    const engineKill = new BattleEngine({ seed: 909 });
+    engineKill.startScenario('BOSS_HIVE');
+    const hiveA = engineKill.getActiveBossState()!;
+    expect(hiveA.isUncoordinated).toBe(true);
+
+    // 推进 45 ticks 让场上自带 E02 照射破除无坐标态
+    for (let i = 0; i < 45; i += 1) engineKill.stepTick();
+    expect(hiveA.isUncoordinated).toBe(false);
+
+    // 打空母巢触发 P2 8 秒化身窗口
+    engineKill.getRuleContext().dispatchDamage(null, hiveA.entityId, 99999, ['DIRECT'], 0);
+    expect(hiveA.phase).toBe('P2');
+    expect(hiveA.avatars).toHaveLength(3);
+
+    // 手动连续点击每个化身 2 次
+    for (const avatar of hiveA.avatars.slice()) {
+      engineKill.dispatchCommand({
+        type: 'CLICK_UI_AVATAR',
+        avatarEntityId: avatar.avatarEntityId,
+        tick: engineKill.tick,
+      });
+      engineKill.dispatchCommand({
+        type: 'CLICK_UI_AVATAR',
+        avatarEntityId: avatar.avatarEntityId,
+        tick: engineKill.tick,
+      });
+    }
+    engineKill.stepTick();
+    expect(engineKill.getPhase()).toBe('ROUND_RESULT');
+    expect(engineKill.getRenderSnapshot().settlement?.didWin).toBe(true);
+
+    // 场景 B：超时未清完化身 → 满血复活 + 免疫已装备系统 S02 + 进入 P3
+    const engineTimeout = new BattleEngine({ seed: 910 });
+    engineTimeout.startScenario('BOSS_HIVE');
+    const hiveB = engineTimeout.getActiveBossState()!;
+    engineTimeout.getRuleContext().dispatchDamage(null, hiveB.entityId, 99999, ['DIRECT'], 0);
+    expect(hiveB.phase).toBe('P2');
+    for (let i = 0; i < 165; i += 1) engineTimeout.stepTick();
+    expect(hiveB.phase).toBe('P3');
+    expect(hiveB.hp).toBe(hiveB.maxHp);
+    expect(hiveB.immuneSystemIds).toContain('S02');
+  });
+});

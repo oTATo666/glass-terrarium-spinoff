@@ -1,21 +1,174 @@
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, STAGE_HEIGHT, STAGE_WIDTH, TICK_RATE } from '@/types';
+import { BattleEngine, type PlayScenarioId } from '@/core';
+import { createDouyinMockAdapter } from '@/mocks/douyinMock';
+import { TICK_MS } from '@/types';
+import { WebCanvasRenderer } from '@/ui/WebCanvasRenderer';
 
+const canvas = document.getElementById('battle-canvas') as HTMLCanvasElement | null;
 const hudRoot = document.getElementById('hud-root');
+const debugPanel = document.getElementById('debug-panel');
 
-if (hudRoot) {
-  const card = document.createElement('div');
-  card.className = 'boot-card';
+if (canvas && hudRoot) {
+  const platform = createDouyinMockAdapter();
+  const engine = new BattleEngine({ seed: 20261226, platform });
+  const renderer = new WebCanvasRenderer(canvas, hudRoot);
 
-  const title = document.createElement('div');
-  title.className = 'boot-title';
-  title.textContent = '琉璃箱庭：废案回收站';
+  renderer.mount((cmd) => {
+    engine.dispatchCommand(cmd);
+    renderer.render(engine.getRenderSnapshot());
+  });
 
-  const sub = document.createElement('div');
-  sub.className = 'boot-sub';
-  sub.textContent =
-    `Phase 0 核心契约已冻结 · ${STAGE_WIDTH}×${STAGE_HEIGHT} ` +
-    `(逻辑 ${LOGICAL_WIDTH}×${LOGICAL_HEIGHT} @ ${TICK_RATE}Hz)`;
+  let paused = false;
+  let lastTimestampMs: number | null = null;
+  let accumulatorMs = 0;
 
-  card.append(title, sub);
-  hudRoot.replaceChildren(card);
+  const metaEl = document.createElement('div');
+  metaEl.className = 'dbg-meta';
+
+  const updateDebugPanel = (): void => {
+    const snap = engine.getRenderSnapshot();
+    const pool = engine.getPoolStats();
+    metaEl.textContent =
+      `场景: ${engine.getScenario()} | 阶段: ${snap.hud.phase}\n` +
+      `Tick: ${snap.tick} | 回合: ${snap.hud.round} | 实体: ${snap.entities.length}\n` +
+      `对象池: active=${pool.active} pooled=${pool.pooled} alloc=${pool.allocated}`;
+  };
+
+  if (debugPanel) {
+    const title = document.createElement('div');
+    title.className = 'dbg-title';
+    title.textContent = 'Phase 1 MVP 试玩控制台';
+
+    const scenarioLabel = document.createElement('div');
+    scenarioLabel.className = 'dbg-group-label';
+    scenarioLabel.textContent = '场景切换';
+
+    const scenarioGrid = document.createElement('div');
+    scenarioGrid.className = 'dbg-grid';
+
+    const scenarios: readonly { id: PlayScenarioId; label: string }[] = [
+      { id: 'PVP_STANDARD', label: '标准 PvP' },
+      { id: 'BOSS_LANDLADY', label: '记仇老板娘' },
+      { id: 'BOSS_HIVE', label: '废案母巢' },
+      { id: 'GOOSE_STRESS', label: '200鹅合体压测' },
+    ];
+    for (const item of scenarios) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dbg-btn';
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        engine.startScenario(item.id);
+        renderer.render(engine.getRenderSnapshot());
+        updateDebugPanel();
+      });
+      scenarioGrid.append(btn);
+    }
+
+    const scamLabel = document.createElement('div');
+    scamLabel.className = 'dbg-group-label';
+    scamLabel.textContent = '一键触发 UI 诈骗';
+
+    const scamGrid = document.createElement('div');
+    scamGrid.className = 'dbg-grid';
+
+    const scams: readonly {
+      label: string;
+      type:
+        | 'RUNAWAY_CARD'
+        | 'HP_BAR_SWAP'
+        | 'FAKE_AD_POPUP'
+        | 'INK_BLACKOUT_CARD'
+        | 'FAKE_SYSTEM_ANNOUNCEMENT'
+        | 'UNILATERAL_SPEED_UP';
+    }[] = [
+      { label: '逃跑卡牌', type: 'RUNAWAY_CARD' },
+      { label: '血条互换', type: 'HP_BAR_SWAP' },
+      { label: '假广告弹窗', type: 'FAKE_AD_POPUP' },
+      { label: '墨水涂黑', type: 'INK_BLACKOUT_CARD' },
+      { label: '假系统公告', type: 'FAKE_SYSTEM_ANNOUNCEMENT' },
+      { label: '单方面2倍速', type: 'UNILATERAL_SPEED_UP' },
+    ];
+    for (const item of scams) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dbg-btn';
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        engine.debugTriggerScam(item.type);
+        renderer.render(engine.getRenderSnapshot());
+        updateDebugPanel();
+      });
+      scamGrid.append(btn);
+    }
+
+    const loopLabel = document.createElement('div');
+    loopLabel.className = 'dbg-group-label';
+    loopLabel.textContent = '帧循环控制';
+
+    const loopGrid = document.createElement('div');
+    loopGrid.className = 'dbg-grid';
+
+    const pauseBtn = document.createElement('button');
+    pauseBtn.type = 'button';
+    pauseBtn.className = 'dbg-btn';
+    pauseBtn.textContent = '暂停';
+    pauseBtn.addEventListener('click', () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? '继续' : '暂停';
+    });
+
+    const stepBtn = document.createElement('button');
+    stepBtn.type = 'button';
+    stepBtn.className = 'dbg-btn';
+    stepBtn.textContent = '单步 +1 Tick';
+    stepBtn.addEventListener('click', () => {
+      engine.stepTick();
+      renderer.render(engine.getRenderSnapshot());
+      updateDebugPanel();
+    });
+
+    loopGrid.append(pauseBtn, stepBtn);
+    metaEl.style.whiteSpace = 'pre-line';
+    debugPanel.replaceChildren(
+      title,
+      metaEl,
+      scenarioLabel,
+      scenarioGrid,
+      scamLabel,
+      scamGrid,
+      loopLabel,
+      loopGrid,
+    );
+  }
+
+  renderer.render(engine.getRenderSnapshot());
+  updateDebugPanel();
+
+  // 使用 requestAnimationFrame 回调参数计算 dt，严禁调用 performance.now() / Date.now()
+  const frameLoop = (timestampMs: number): void => {
+    if (lastTimestampMs === null) {
+      lastTimestampMs = timestampMs;
+    }
+    const rawDelta = timestampMs - lastTimestampMs;
+    lastTimestampMs = timestampMs;
+    const clampedDelta = Math.max(0, Math.min(200, rawDelta));
+
+    if (!paused) {
+      accumulatorMs += clampedDelta;
+      let stepped = false;
+      while (accumulatorMs >= TICK_MS) {
+        engine.stepTick();
+        accumulatorMs -= TICK_MS;
+        stepped = true;
+      }
+      if (stepped) {
+        renderer.render(engine.getRenderSnapshot());
+        updateDebugPanel();
+      }
+    }
+
+    window.requestAnimationFrame(frameLoop);
+  };
+
+  window.requestAnimationFrame(frameLoop);
 }
