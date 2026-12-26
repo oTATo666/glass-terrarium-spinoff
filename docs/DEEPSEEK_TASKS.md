@@ -20,7 +20,7 @@
 3. **数值与坐标系约定**
    * 全整数计算：逻辑战场 `LOGICAL_WIDTH = 9000` × `LOGICAL_HEIGHT = 16000`，万分比基数 `BPS_BASE = 10000`，逻辑帧率 `TICK_RATE = 20`（1 秒 = `20 ticks`）。
 4. **状态流转**
-   * `TODO`（待领取）→ `READY_FOR_REVIEW`（已提审）→ `DONE`（验收通过）/ `CHANGES_REQUESTED`（打回返工）。
+   * `TODO`（待领取）→ `DONE`（已提审）→ `DONE`（验收通过）/ `CHANGES_REQUESTED`（打回返工）。
 5. **通用验收命令（每次提审必跑）**
    ```powershell
    npm run audit:deepseek; npx tsc --noEmit; npm test
@@ -184,133 +184,6 @@
   ```powershell
   npm run audit:deepseek; npx tsc --noEmit; npm test
   ```
-
----
-
-## 六、 Phase 1.5 专项大改版工单（像素模型 + UI 视觉重做 + 1000血与实时派兵）
-
-> **最高优先级**：DeepSeek 请**仅领取本节 `TODO` 任务（`DS-P15-01 ~ DS-P15-04`）**，第五节 `DEFERRED` 状态任务暂勿施工。  
-> **契约依据**：`src/types/sprite.ts`、`src/types/common.ts`（`BASE_MAX_HP = 1000`、`DEPLOY_ENERGY_MAX = 100` 等常量）以及 `docs/ARCHITECTURE.md` 第七节视觉规范。  
-> **权限红线**：严禁修改 `src/types/`、`src/core/`、`src/network/`、`src/ui/WebCanvasRenderer.ts`、`src/main.ts`、`index.html`、`scripts/`、`docs/ARCHITECTURE.md` 与工程配置；严禁使用 `Math.random()` / `Date.now()` / `new Date()` / `performance.now()` / `any`；UI 组件严禁使用 `innerHTML`。
-
-### Phase 1.5 任务看板总表
-
-| 任务 ID | 任务名称 | 负责目录 | 当前状态 | 依赖任务 |
-| :--- | :--- | :--- | :---: | :--- |
-| `DS-P15-01` | 全员独立像素点阵库（21 组 ≥ 2 帧动画） | `src/data/` | `TODO` | 无 |
-| `DS-P15-02` | 1000 血量与实时派兵数值配置校准 | `src/data/` | `TODO` | `DS-P15-01` |
-| `DS-P15-03` | 暗调蓝紫温室 × 绯红故障像素风 UI 重做 | `src/ui/components/` | `TODO` | `DS-P15-01` |
-| `DS-P15-04` | 像素完整性校验与新平衡测试 | `tests/` | `TODO` | `DS-P15-01` ~ `DS-P15-02` |
-
----
-
-### 任务卡 `DS-P15-01`：全员独立像素点阵库
-* **状态**：`TODO`
-* **目标文件路径**：
-  * `src/data/pixelSprites.ts`
-  * `src/data/index.ts`（追加 `export * from './pixelSprites';`）
-* **必须遵守的接口名**：`PixelSpriteSpec`、`SpriteCategory`、`StaticSpriteId`（均从 `@/types` 导入）。
-* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁留空白敷衍点阵；严禁修改受保护目录。
-* **实现要求**：
-  1. 导出 `PIXEL_SPRITES: readonly PixelSpriteSpec[]`、`PIXEL_SPRITE_MAP: ReadonlyMap<string, PixelSpriteSpec>` 与 `getPixelSprite(id: string): PixelSpriteSpec | null`。
-  2. 必须完整交付 **21 组**轮廓鲜明、配色符合「暗调玻璃温室 × 绯红故障像素风」的点阵模型，透明像素统一用 `.`，**每组严格满足 `frames.length >= 2` 且每帧严格 `height` 行 × `width` 字符，所有非 `.` 字符都必须在 `palette` 中定义，非透明像素占比 > 15%**：
-     * **12 个 Phase 1 兵种**（`category: 'UNIT'`, `16 × 16`）：
-       * `A01` 红绿灯猎手（红黄绿信号灯头 + 狙击轮廓）
-       * `A02` 镜面行者（冷青菱形镜盾 + 反射高光）
-       * `A05` 维度保安（金黄肩章 + 警棍 + 墨镜）
-       * `B01` 复活甲杂兵（破损钢盔 + 琥珀心核）
-       * `B04` 流浪时间猫（冰蓝猫耳 + 怀表尾）
-       * `C02` 潮湿水鬼（滴水兜帽 + 青绿水波）
-       * `C03` 薛定谔的鹅（白鹅轮廓 + 半紫问号/纸箱边）
-       * `C04` 夺舍史莱姆（荧光酸绿胶体 + 诡异双瞳）
-       * `D01` 老实泥头车（重型橙黄车头 + 车灯）
-       * `D01_MINION` 泥头小车仔（迷你双轮小车）
-       * `D02` 落地堵门怪（紫黑重拳 + 红色降落光环）
-       * `E02` 调频过载雷达（旋转青光碟盘 + 天线塔）
-     * **2 个 Phase 1 Boss**（`category: 'BOSS'`, `24 × 24`）：
-       * `BOSS_LANDLADY` 记仇老板娘·废案裁缝（绯红裁缝剪刀 + 黑墨发髻 + 缝线围裙）
-       * `BOSS_HIVE` 废案母巢·同步化身（深紫裂隙肉囊 + 多枚金黄瞳孔 + 触须锚链）
-     * **2 个基地建筑**（`category: 'BASE'`, `24 × 24`）：
-       * `BASE_PLAYER` 我方玻璃温室塔（蓝紫穹顶 + 冷青核心灯）
-       * `BASE_ENEMY` 敌方废案焚烧炉（黑红尖塔 + 绯红熔芯）
-     * **5 个场地道具**（`category: 'PROP'`, `12 × 12`）：
-       * `PROP_PUDDLE`、`PROP_SOUL_ANCHOR`、`PROP_TERU_DOLL`、`PROP_REDLINE_WARN`、`PROP_ANTI_GIMMICK`
-  3. 至少为全部 12 个兵种与 2 个 Boss 提供简洁可用的 `hitPalette`（闪白/绯红受击配色）与合适的 `frameTicks`（例如 `6 ~ 10`）。
-* **验收命令**：
-  ```powershell
-  npm run audit:deepseek; npx tsc --noEmit; npx vitest run tests/pixel-sprites.test.ts
-  ```
-
----
-
-### 任务卡 `DS-P15-02`：1000 血量与实时派兵数值配置校准
-* **状态**：`TODO`
-* **目标文件路径**：
-  * `src/data/units.ts`
-  * `src/data/bosses.ts`
-  * `src/data/draftPool.ts`
-* **必须遵守的接口名**：`UnitConfig`、`BossConfig`、`CardOption`、`DraftContextInput`、`BASE_MAX_HP`、`DEPLOY_ENERGY_MAX`（均从 `@/types` 导入）。
-* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁破坏既有 `params` 核心机制键名（保持 `A01.params.movingCritBps === 20000`、`A02.params.reflectBps === 8000`、`B01.params.reviveTicks === 60`、`D01.params.hpLockTicks === 40`、`D02.params.invincibleTicks === 30` 以确保既有单测全绿）。
-* **实现要求**：
-  1. **`src/data/units.ts`**：为全部 12 条 `PHASE1_UNITS` 补充 `deployCost`（整数 `10 ~ 55`，`D01_MINION` 为 `0`）、`baseDamage`（整数 `35 ~ 130`，明显小于 `BASE_MAX_HP / 5 = 200`，保证攻防节奏紧凑且不秒杀基地）、`spriteId`（与 `id` 一致）；同步按 `1000 HP` 基地节奏微调常规 `stats.maxHp` / `stats.attack`（仍为非负整数，切记检查 `tests/simple-units.test.ts` 与 `tests/core-engine.test.ts` 中是否有硬编码血量依赖）。
-  2. **`src/data/bosses.ts`**：为 `BOSS_LANDLADY` 与 `BOSS_HIVE` 补充 `baseDamage`（整数 `90 ~ 140`）、`spriteId`（与 `id` 一致），保持 `params` 结构完整。
-  3. **`src/data/draftPool.ts`**：在 `buildSpawnCard` / `buildDoubleCard` / `buildSystemCard` 中填入整数 `cost`（`SPAWN` 取 `config.deployCost ?? 25`，`DOUBLE` 适度上浮且 `<= DEPLOY_ENERGY_MAX`，`DRAW_SYSTEM` 取 `35`）与 `spriteId`（兵种取 `config.spriteId ?? config.id`，系统卡为 `null`）。
-* **验收命令**：
-  ```powershell
-  npm run audit:deepseek; npx tsc --noEmit; npx vitest run tests/data-integrity.test.ts tests/draft-prosperity.test.ts tests/simple-units.test.ts
-  ```
-
----
-
-### 任务卡 `DS-P15-03`：暗调蓝紫温室 × 绯红故障像素风 UI 视觉全面重做
-* **状态**：`TODO`
-* **目标文件路径**：
-  * `src/ui/components/pixelCanvas.ts`（新建：像素点阵小头像 `<canvas>` 绘制辅助函数）
-  * `src/ui/components/PortraitHud.ts`
-  * `src/ui/components/DraftCardTray.ts`
-  * `src/ui/components/ScamOverlayRenderer.ts`
-  * `src/ui/components/SettlementModal.ts`
-  * `src/ui/components/index.ts`
-* **必须遵守的接口名**：`HudViewModel`、`CardOption`、`UIScamEvent`、`RoundSettlementView`、`PlayerCommand`、`UiAnchorSlot`、`PixelSpriteSpec`、`BASE_MAX_HP`、`DEPLOY_ENERGY_MAX`、`REFRESH_DRAFT_ENERGY_COST`（均从 `@/types` 导入）。
-* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁 `innerHTML` 拼接动态文本（统一 `textContent`）；严禁 UI 内部自行计算概率、能量回复或血量互换；必须保留 `data-ui-anchor` 全部 6 个锚点与 `.hud-hp-swapped` class，且继续保持血条互换期间**不弹剧透文字**。
-* **实现要求**：
-  1. **`src/ui/components/pixelCanvas.ts`**：导出 `drawPixelSpriteToCanvas(canvas: HTMLCanvasElement, spec: PixelSpriteSpec, frameIndex: number, scale: number, useHitPalette?: boolean): void` 与 `createPixelIconCanvas(spriteId: string, scale?: number): HTMLCanvasElement`（`imageSmoothingEnabled = false`，设置 `image-rendering: pixelated`，内部直接查 `getPixelSprite`）。
-  2. **整体视觉风格**：全部 4 个组件统一改版为**暗调蓝紫玻璃温室 × 绯红故障像素风**（主底 `#0b0a18`/`#15132b`，冷青边框 `#62e6d8`，绯红警告 `#ff2e55`，能量金 `#ffd166`，`2px` 锐利边框 + 硬像素阴影 `2px 2px 0 #07060f`，`tabular-nums` 等宽数字，零软大圆角）。
-  3. **`PortraitHud.ts`**：
-     * 顶部紧凑双 1000 血条 + 心数像素图标 + 兵力角标 + 基地半血应急脉冲徽章（读取 `side.emergencyPulseReady`）。
-     * 紧凑顺境值条与阶段/回合徽章、绯红故障风格 Boss 血条/章节横幅/即死红线预警条。
-     * 底部嵌入 **10 格像素实时能量条**（读取 `hud.player.deployEnergy` 与 `hud.player.deployEnergyMax`，缺省显示 `0/100`）。
-  4. **`DraftCardTray.ts`**：
-     * 当 `hud.phase === 'DRAFT'` 或（`hud.phase === 'COMBAT' && hud.realTimeDeployEnabled === true`）时常驻显示并可点击！
-     * 点击派发规则：`hud.phase === 'DRAFT'` 发 `{ type: 'SELECT_CARD', cardId, tick }`；`hud.phase === 'COMBAT'` 发 `{ type: 'DEPLOY_CARD', cardId, tick }`。
-     * 每张卡片内嵌 `createPixelIconCanvas(card.spriteId ?? card.unitId ?? '', 2)` 像素小头像与金色费用角标（读取 `card.cost`）；在 `COMBAT` 阶段能量不足时呈现灰态边框与半透明禁用视觉。
-     * 刷新按钮显示能量费用角标（读取 `hud.refreshEnergyCost`），保留逃跑躲避坐标驱动与墨水涂黑遮罩。
-  5. **`ScamOverlayRenderer.ts` & `SettlementModal.ts`**：同步翻新为像素故障风弹窗与按钮，保留全部既有交互回调与防软锁逻辑。
-* **验收命令**：
-  ```powershell
-  npm run audit:deepseek; npx tsc --noEmit
-  ```
-
----
-
-### 任务卡 `DS-P15-04`：像素完整性校验与新平衡测试
-* **状态**：`TODO`
-* **目标文件路径**：
-  * `tests/pixel-sprites.test.ts`（新建）
-  * `tests/data-integrity.test.ts`
-  * `tests/draft-prosperity.test.ts`
-* **必须遵守的接口名**：`PixelSpriteSpec`、`BASE_MAX_HP`、`DEPLOY_ENERGY_MAX`、`UnitConfig`、`BossConfig`、`CardOption`（均从 `@/types` 导入）。
-* **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁削弱或删掉既有核心回归测试。
-* **实现要求**：
-  1. **`tests/pixel-sprites.test.ts`**：校验全部 21 组 ID（12 兵种 + 2 Boss + 2 基地 + 5 道具）均存在；尺寸符合规范（兵种 `16×16`、Boss/基地 `24×24`、道具 `12×12`）；`frames.length >= 2`；每帧严格 `height` 行 × `width` 字符；所有非 `.` 像素字符都在 `palette` 中定义；`nonTransparentRatio > 0.15`。
-  2. **`tests/data-integrity.test.ts`**：追加校验所有 12 兵种 `deployCost`、`baseDamage`、`spriteId` 合法（`D01_MINION.deployCost === 0`；常规单位 `0 < baseDamage < BASE_MAX_HP / 5`）且能在 `PIXEL_SPRITE_MAP` 找到对应像素点阵；2 个 Boss 的 `baseDamage` 与 `spriteId` 合法。
-  3. **`tests/draft-prosperity.test.ts`**：追加校验 `generateDraftOptions` 输出的每张卡片均包含非负整数 `cost`（且 `<= DEPLOY_ENERGY_MAX`），兵种卡带合法 `spriteId`。
-* **验收命令**：
-  ```powershell
-  npm run audit:deepseek; npx tsc --noEmit; npm test
-  ```
-
----
 
 ## 四、 Phase 1 首批验收结论（Antigravity）
 
@@ -505,15 +378,15 @@
 
 | 任务 ID | 任务名称 | 负责目录 | 当前状态 | 依赖任务 |
 | :--- | :--- | :--- | :---: | :--- |
-| `DS-P15-01` | 全员独立像素点阵库（21 组 ≥ 2 帧动画） | `src/data/` | `TODO` | 无 |
-| `DS-P15-02` | 1000 血量与实时派兵数值配置校准 | `src/data/` | `TODO` | `DS-P15-01` |
-| `DS-P15-03` | 暗调蓝紫温室 × 绯红故障像素风 UI 重做 | `src/ui/components/` | `TODO` | `DS-P15-01` |
-| `DS-P15-04` | 像素完整性校验与新平衡测试 | `tests/` | `TODO` | `DS-P15-01` ~ `DS-P15-02` |
+| `DS-P15-01` | 全员独立像素点阵库（21 组 ≥ 2 帧动画） | `src/data/` | `DONE` | 无 |
+| `DS-P15-02` | 1000 血量与实时派兵数值配置校准 | `src/data/` | `DONE` | `DS-P15-01` |
+| `DS-P15-03` | 暗调蓝紫温室 × 绯红故障像素风 UI 重做 | `src/ui/components/` | `DONE` | `DS-P15-01` |
+| `DS-P15-04` | 像素完整性校验与新平衡测试 | `tests/` | `DONE` | `DS-P15-01` ~ `DS-P15-02` |
 
 ---
 
 ### 任务卡 `DS-P15-01`：全员独立像素点阵库
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/pixelSprites.ts`
   * `src/data/index.ts`（追加 `export * from './pixelSprites';`）
@@ -552,7 +425,7 @@
 ---
 
 ### 任务卡 `DS-P15-02`：1000 血量与实时派兵数值配置校准
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/units.ts`
   * `src/data/bosses.ts`
@@ -571,7 +444,7 @@
 ---
 
 ### 任务卡 `DS-P15-03`：暗调蓝紫温室 × 绯红故障像素风 UI 视觉全面重做
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/ui/components/pixelCanvas.ts`（新建：像素点阵小头像 `<canvas>` 绘制辅助函数）
   * `src/ui/components/PortraitHud.ts`
@@ -602,7 +475,7 @@
 ---
 
 ### 任务卡 `DS-P15-04`：像素完整性校验与新平衡测试
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `tests/pixel-sprites.test.ts`（新建）
   * `tests/data-integrity.test.ts`
@@ -617,3 +490,11 @@
   ```powershell
   npm run audit:deepseek; npx tsc --noEmit; npm test
   ```
+
+---
+
+## 七、 Phase 1.5 验收结论（Antigravity）
+
+* **门禁与测试**：`npm run audit:deepseek` PASS（50 个 TS 文件，0 违规、零越权）、`npx tsc --noEmit` PASS（0 Error）、`npm test` PASS（5 个测试文件 / **52 passed**）、`src/ui/components/` 零 `innerHTML` / `outerHTML` / `insertAdjacentHTML`。
+* **质量抽查**：`src/data/pixelSprites.ts` 全部 21 组像素点阵尺寸/帧数/非透明占比/帧间差异/受击 `hitPalette` 齐全且轮廓鲜明；`DS-P2-*` 保持 `DEFERRED`；已清理误插在第四节前的重复 Phase 1.5 小节。
+* **结论**：`DS-P15-01 ~ DS-P15-04` **全部验收通过（`DONE`）**，正式合入基线并立即落地 Phase 1.5 核心引擎、像素离屏渲染器与折叠调试抽屉。

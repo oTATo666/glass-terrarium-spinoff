@@ -1,11 +1,12 @@
 import type { PlayerCommand, RoundSettlementView, SystemId } from '@/types';
 import { SYSTEM_CONFIG_MAP } from '@/data/systems';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export interface SettlementModalOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
 }
 
-const LINE_STYLE = 'margin-top:5px;font-size:11px;line-height:1.45;color:#c9ddd8;';
+const LINE_STYLE = `margin-top:5px;font-size:11px;line-height:1.45;color:${C.textDim};`;
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -23,7 +24,7 @@ function setText(node: HTMLElement, text: string): void {
 }
 
 /**
- * 回合 / 整局结算弹窗：
+ * 回合 / 整局结算弹窗（暗调蓝紫玻璃温室 × 绯红故障像素风）：
  * 胜负、心数、MVP 兵种、顺境值变化与制裁提示、内鬼称号、败者 3 选 1 残缺系统槽、
  * 失败者陈列室词条与 START_NEXT_ROUND 按钮。只读渲染 RoundSettlementView。
  */
@@ -48,22 +49,22 @@ export class SettlementModal {
     this.onCommand = options.onCommand;
     this.element = createEl(
       'div',
-      'position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,10,9,0.74);pointer-events:auto;z-index:30;font-family:inherit;color:#e8f1ee;',
+      `position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(7,6,15,0.82);pointer-events:auto;z-index:30;font-family:${PIXEL_FONT_FAMILY};color:${C.text};`,
     );
     this.element.className = 'settlement-modal';
 
     const panel = createEl(
       'div',
-      'width:86%;max-height:82%;overflow:auto;box-sizing:border-box;padding:14px 14px 12px;border-radius:14px;background:#101b1a;border:1px solid rgba(154,214,198,0.45);box-shadow:0 16px 40px rgba(0,0,0,0.6);',
+      `width:88%;max-height:84%;overflow:auto;box-sizing:border-box;padding:14px 12px 12px;border-radius:0;background:repeating-linear-gradient(0deg,${C.bgMid} 0 10px,${C.bgOuter} 10px 12px);border:2px solid ${C.cyan};box-shadow:4px 4px 0 ${C.bgDeep};`,
     );
     this.titleEl = createEl(
       'div',
-      'font-size:15px;font-weight:700;color:#c8f3e6;text-align:center;',
+      `font-size:14px;font-weight:700;color:${C.cyan};text-align:center;letter-spacing:1px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.gold};`,
       '',
     );
     this.resultEl = createEl(
       'div',
-      'margin-top:6px;font-size:13px;font-weight:700;text-align:center;color:#9ff2c8;',
+      `margin-top:6px;font-size:13px;font-weight:700;text-align:center;color:${C.cyan};letter-spacing:1px;`,
       '',
     );
     this.heartsEl = createEl('div', LINE_STYLE, '');
@@ -71,14 +72,14 @@ export class SettlementModal {
     this.prosperityEl = createEl('div', LINE_STYLE, '');
     this.sanctionEl = createEl(
       'div',
-      `${LINE_STYLE}display:none;color:#ffd76a;font-weight:700;`,
+      `${LINE_STYLE}display:none;color:${C.gold};font-weight:700;`,
       '',
     );
-    this.traitorEl = createEl('div', `${LINE_STYLE}display:none;color:#ffb36b;`, '');
-    this.exhibitEl = createEl('div', `${LINE_STYLE}display:none;color:#b79bff;`, '');
+    this.traitorEl = createEl('div', `${LINE_STYLE}display:none;color:${C.crimson};`, '');
+    this.exhibitEl = createEl('div', `${LINE_STYLE}display:none;color:${C.purple};`, '');
     this.systemsTitleEl = createEl(
       'div',
-      'margin-top:10px;font-size:11px;font-weight:700;color:#c8f3e6;display:none;',
+      `margin-top:10px;font-size:11px;font-weight:700;color:${C.gold};display:none;letter-spacing:0.5px;`,
       '败者三选一 · 残缺系统',
     );
     this.systemsContainerEl = createEl(
@@ -87,7 +88,7 @@ export class SettlementModal {
     );
     this.startBtn = createEl(
       'button',
-      'margin-top:12px;width:100%;padding:9px 0;border-radius:10px;border:1px solid rgba(154,214,198,0.6);background:rgba(46,110,92,0.92);color:#eafff8;font-size:13px;font-weight:700;cursor:pointer;',
+      `margin-top:12px;width:100%;padding:9px 0;border-radius:0;border:2px solid ${C.cyan};background:${C.bgPanel};color:${C.cyan};font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};letter-spacing:1px;`,
       '进入下一回合',
     );
     this.startBtn.type = 'button';
@@ -134,7 +135,10 @@ export class SettlementModal {
         ? '本回合胜利'
         : '本回合落败';
     setText(this.resultEl, resultText);
-    this.resultEl.style.color = view.didWin ? '#9ff2c8' : '#ff9a9a';
+    this.resultEl.style.color = view.didWin ? C.cyan : C.crimson;
+    this.resultEl.style.textShadow = view.didWin
+      ? `1px 1px 0 ${C.bgDeep}`
+      : `1px 0 ${C.gold},-1px 0 ${C.cyan}`;
 
     setText(this.heartsEl, `心数：我方 ${view.playerHearts} / 敌方 ${view.enemyHearts}`);
     const mvpName = view.mvpUnitName ?? view.mvpUnitId;
@@ -175,6 +179,8 @@ export class SettlementModal {
     this.systemsContainerEl.style.display = hasSystems ? 'flex' : 'none';
 
     setText(this.startBtn, view.matchEnded ? '重新开始' : '进入下一回合');
+    this.startBtn.style.borderColor = view.matchEnded ? C.gold : C.cyan;
+    this.startBtn.style.color = view.matchEnded ? C.gold : C.cyan;
   }
 
   mount(container: HTMLElement): void {
@@ -191,7 +197,7 @@ export class SettlementModal {
       const config = SYSTEM_CONFIG_MAP.get(systemId);
       const btn = createEl(
         'button',
-        'width:100%;box-sizing:border-box;padding:7px 10px;border-radius:9px;border:1px solid rgba(154,214,198,0.4);background:rgba(20,40,36,0.92);color:#d7f2ea;font-size:11px;font-weight:700;text-align:left;cursor:pointer;',
+        `width:100%;box-sizing:border-box;padding:7px 10px;border-radius:0;border:2px solid ${C.cyanDim};background:${C.bgPanel};color:${C.text};font-family:inherit;font-size:11px;font-weight:700;text-align:left;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
         config ? config.name : systemId,
       );
       btn.type = 'button';

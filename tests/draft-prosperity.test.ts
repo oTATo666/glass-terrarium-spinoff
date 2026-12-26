@@ -4,8 +4,9 @@ import type {
   ProsperityRoundMetrics,
   ProsperityState,
 } from '@/types';
-import { PROSPERITY_MAX } from '@/types';
+import { DEPLOY_ENERGY_MAX, PROSPERITY_MAX } from '@/types';
 import {
+  PIXEL_SPRITE_MAP,
   SYSTEM_CONFIGS,
   UNIT_CONFIG_MAP,
   createInitialProsperityState,
@@ -152,6 +153,69 @@ describe('DS-P1-03 三选一卡池抽取算法', () => {
     expect(systemCard?.systemId).not.toBe('S01');
     expect(systemCard?.systemId).not.toBeNull();
     expect(SYSTEM_CONFIGS.map((system) => system.id)).toContain(systemCard?.systemId);
+  });
+});
+
+describe('DS-P15-02 实时派兵卡牌费用与像素头像字段', () => {
+  it('每张卡片均包含合法整数 cost（<= DEPLOY_ENERGY_MAX），兵种卡带合法 spriteId，系统卡为 null', () => {
+    const scenarios: readonly DraftContextInput[] = [
+      makeDraftInput({ round: 1, heartsRemaining: 4, rng: createTestRng(11) }),
+      makeDraftInput({
+        round: 1,
+        heartsRemaining: 4,
+        currentBoardCounts: { D01: 2, A02: 3 },
+        rng: createTestRng(22),
+      }),
+      makeDraftInput({ round: 3, heartsRemaining: 4, rng: createTestRng(33) }),
+      makeDraftInput({
+        round: 4,
+        heartsRemaining: 1,
+        ownedSystemIds: ['S01'],
+        currentBoardCounts: { A01: 2, B01: 2 },
+        rng: createTestRng(44),
+      }),
+    ];
+
+    let sawSpawn = false;
+    let sawDouble = false;
+    let sawSystem = false;
+
+    for (const scenario of scenarios) {
+      const options = generateDraftOptions(scenario);
+      expect(options.length).toBeGreaterThan(0);
+      for (const card of options) {
+        expect(Number.isInteger(card.cost), `${card.cardId}.cost`).toBe(true);
+        const cost = card.cost ?? -1;
+        expect(cost, `${card.cardId}.cost 下限`).toBeGreaterThanOrEqual(0);
+        expect(cost, `${card.cardId}.cost 上限`).toBeLessThanOrEqual(DEPLOY_ENERGY_MAX);
+
+        if (card.actionType === 'DRAW_SYSTEM') {
+          sawSystem = true;
+          expect(card.spriteId, `${card.cardId}.spriteId`).toBeNull();
+          expect(cost, `${card.cardId}.cost 固定 35`).toBe(35);
+        } else {
+          expect(card.unitId).not.toBeNull();
+          const unit = UNIT_CONFIG_MAP.get(card.unitId ?? '');
+          expect(unit, `${card.cardId} 对应兵种配置`).toBeDefined();
+          const expectedSpriteId = unit?.spriteId ?? unit?.id ?? '';
+          expect(card.spriteId, `${card.cardId}.spriteId`).toBe(expectedSpriteId);
+          expect(PIXEL_SPRITE_MAP.has(card.spriteId ?? ''), `${card.cardId} 像素点阵存在`).toBe(true);
+
+          if (card.actionType === 'SPAWN') {
+            sawSpawn = true;
+            expect(cost, `${card.cardId} SPAWN 费用`).toBe(unit?.deployCost ?? 25);
+          } else if (card.actionType === 'DOUBLE') {
+            sawDouble = true;
+            expect(cost, `${card.cardId} DOUBLE 费用上浮`).toBeGreaterThan(unit?.deployCost ?? 25);
+            expect(cost, `${card.cardId} DOUBLE 费用上限`).toBeLessThanOrEqual(DEPLOY_ENERGY_MAX);
+          }
+        }
+      }
+    }
+
+    expect(sawSpawn).toBe(true);
+    expect(sawDouble).toBe(true);
+    expect(sawSystem).toBe(true);
   });
 });
 

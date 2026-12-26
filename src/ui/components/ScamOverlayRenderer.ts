@@ -1,4 +1,5 @@
 import type { PlayerCommand, UIScamEvent, UiAnchorSlot } from '@/types';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export interface ScamOverlayRendererOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
@@ -60,7 +61,7 @@ function hashString(input: string): number {
 }
 
 /**
- * 诈骗展示层：只读消费核心下发的 UIScamEvent 并渲染：
+ * 诈骗展示层（暗调蓝紫玻璃温室 × 绯红故障像素风）：只读消费核心下发的 UIScamEvent 并渲染：
  * - FAKE_AD_POPUP：纯整活假弹窗，关闭按钮最多躲避 closeDodgeMax 次（位移由 scamId 确定性推导），
  *   躲避次数用尽后点击关闭触发 DISMISS_FAKE_AD；
  * - FAKE_SYSTEM_ANNOUNCEMENT：伪装系统公告横幅；
@@ -77,7 +78,7 @@ export class ScamOverlayRenderer {
     this.options = options;
     this.element = createEl(
       'div',
-      'position:absolute;inset:0;pointer-events:none;font-family:inherit;color:#e8f1ee;z-index:20;',
+      `position:absolute;inset:0;pointer-events:none;font-family:${PIXEL_FONT_FAMILY};color:${C.text};z-index:20;`,
     );
     this.element.className = 'scam-overlay';
   }
@@ -150,23 +151,27 @@ export class ScamOverlayRenderer {
   private createAdEntry(scam: FakeAdPopupEvent): AdEntry {
     const root = createEl(
       'div',
-      'position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:78%;box-sizing:border-box;padding:14px 12px;border-radius:14px;background:rgba(18,24,34,0.96);border:1px solid rgba(140,190,255,0.55);color:#eaf2ff;text-align:center;pointer-events:auto;box-shadow:0 10px 30px rgba(0,0,0,0.6);z-index:40;',
+      `position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:80%;box-sizing:border-box;padding:12px 12px 10px;border-radius:0;background:repeating-linear-gradient(0deg,rgba(21,19,43,0.97) 0 8px,rgba(11,10,24,0.97) 8px 10px);border:2px solid ${C.gold};color:${C.text};text-align:center;pointer-events:auto;box-shadow:4px 4px 0 ${C.bgDeep};z-index:40;`,
     );
     root.className = 'scam-ad-popup';
-    const titleEl = createEl('div', 'font-size:14px;font-weight:700;line-height:1.3;', scam.title);
+    const titleEl = createEl(
+      'div',
+      `font-size:14px;font-weight:700;line-height:1.3;color:${C.crimson};letter-spacing:1px;text-shadow:1px 0 ${C.cyan},-1px 0 ${C.gold};`,
+      scam.title,
+    );
     const bodyEl = createEl(
       'div',
-      'margin-top:6px;font-size:11px;line-height:1.5;color:#b9c8e0;',
+      `margin-top:6px;font-size:11px;line-height:1.5;color:${C.textDim};`,
       scam.body,
     );
     const hintEl = createEl(
       'div',
-      'margin-top:6px;font-size:9px;color:#7f8ca6;',
+      `margin-top:6px;font-size:9px;color:${C.textMuted};`,
       '纯整活假弹窗 · 不跳转任何广告',
     );
     const closeBtn = createEl(
       'button',
-      'margin-top:8px;padding:6px 16px;border-radius:8px;border:1px solid #8ab4ff;background:#2a4b7c;color:#ffffff;font-size:12px;font-weight:700;cursor:pointer;transition:transform 0.12s linear;',
+      `margin-top:8px;padding:5px 16px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};transition:transform 0.12s linear;`,
       '关闭',
     );
     closeBtn.type = 'button';
@@ -213,10 +218,14 @@ export class ScamOverlayRenderer {
   private createAnnounceEntry(scam: FakeAnnouncementEvent): AnnounceEntry {
     const root = createEl(
       'div',
-      'position:absolute;left:50%;top:7%;transform:translateX(-50%);max-width:88%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(40,14,14,0.92);border:1px solid rgba(255,170,120,0.7);color:#ffe3cf;font-size:11px;pointer-events:auto;z-index:35;',
+      `position:absolute;left:50%;top:7%;transform:translateX(-50%);max-width:88%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:0;background:${C.bgMid};border:2px solid ${C.crimson};color:#ffe3cf;font-size:11px;font-weight:700;pointer-events:auto;box-shadow:2px 2px 0 ${C.bgDeep};z-index:35;`,
     );
     root.className = 'scam-fake-announce';
-    const badgeEl = createEl('span', 'flex:none;font-weight:700;color:#ffb37a;', '系统公告');
+    const badgeEl = createEl(
+      'span',
+      `flex:none;font-weight:700;color:${C.gold};letter-spacing:0.5px;`,
+      '系统公告',
+    );
     const textEl = createEl(
       'span',
       'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
@@ -232,8 +241,8 @@ export class ScamOverlayRenderer {
     const root = createEl(
       'button',
       anchor
-        ? 'position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;padding:2px;border-radius:8px;border:1px solid rgba(226,184,255,0.9);background:rgba(110,36,150,0.94);color:#ffffff;font-size:8px;font-weight:700;line-height:1.1;cursor:pointer;pointer-events:auto;overflow:hidden;z-index:25;'
-        : 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:6px 10px;border-radius:8px;border:1px solid rgba(226,184,255,0.9);background:rgba(110,36,150,0.94);color:#ffffff;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;z-index:25;',
+        ? `position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;padding:2px;border-radius:0;border:2px solid ${C.gold};background:rgba(109,75,214,0.95);color:#ffffff;font-family:inherit;font-size:8px;font-weight:700;line-height:1.1;cursor:pointer;pointer-events:auto;overflow:hidden;box-shadow:2px 2px 0 ${C.bgDeep};z-index:25;`
+        : `position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:5px 10px;border-radius:0;border:2px solid ${C.gold};background:rgba(109,75,214,0.95);color:#ffffff;font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:2px 2px 0 ${C.bgDeep};z-index:25;`,
     );
     root.type = 'button';
     root.className = 'scam-hidden-avatar';

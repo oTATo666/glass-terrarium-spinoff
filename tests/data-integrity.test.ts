@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { BossConfig, BossId, SystemConfig, SystemId, UnitConfig, UnitId } from '@/types';
+import { BASE_MAX_HP } from '@/types';
 import {
   BOSS_CONFIG_MAP,
   DEATH_EXHIBITS,
   PHASE1_BOSSES,
   PHASE1_UNITS,
+  PIXEL_SPRITE_MAP,
   QUICK_PHRASES,
   STORY_FRAGMENTS,
   SYSTEM_CONFIGS,
@@ -180,6 +182,66 @@ describe('DS-P1-01 静态配置表完整性', () => {
     for (const id of ['A01', 'A02', 'B01', 'C02', 'D01', 'D02']) {
       expect(SIMPLE_UNIT_BEHAVIOR_MAP.get(id)?.unitId).toBe(id);
       expect(UNIT_CONFIG_MAP.has(id)).toBe(true);
+    }
+  });
+});
+
+describe('DS-P15-02 1000 血量与实时派兵数值配置校准', () => {
+  it('全部 12 条兵种补齐 deployCost / baseDamage / spriteId 且对应像素点阵存在', () => {
+    expect(BASE_MAX_HP).toBe(1000);
+    const baseDamageCap = BASE_MAX_HP / 5;
+
+    for (const unit of PHASE1_UNITS) {
+      expect(Number.isInteger(unit.deployCost), `${unit.id}.deployCost`).toBe(true);
+      expect(Number.isInteger(unit.baseDamage), `${unit.id}.baseDamage`).toBe(true);
+      expect(Number.isInteger(unit.stats.maxHp), `${unit.id}.stats.maxHp`).toBe(true);
+      expect(unit.stats.maxHp, `${unit.id}.stats.maxHp`).toBeGreaterThan(0);
+      expect(Number.isInteger(unit.stats.attack), `${unit.id}.stats.attack`).toBe(true);
+      expect(unit.stats.attack, `${unit.id}.stats.attack`).toBeGreaterThanOrEqual(0);
+
+      const deployCost = unit.deployCost ?? -1;
+      if (unit.id === 'D01_MINION') {
+        expect(deployCost, 'D01_MINION.deployCost').toBe(0);
+      } else {
+        expect(deployCost, `${unit.id}.deployCost 下限`).toBeGreaterThanOrEqual(10);
+        expect(deployCost, `${unit.id}.deployCost 上限`).toBeLessThanOrEqual(55);
+      }
+
+      const baseDamage = unit.baseDamage ?? -1;
+      expect(baseDamage, `${unit.id}.baseDamage 下限`).toBeGreaterThanOrEqual(35);
+      expect(baseDamage, `${unit.id}.baseDamage 上限`).toBeLessThanOrEqual(130);
+      expect(baseDamage, `${unit.id}.baseDamage 不得秒杀基地`).toBeGreaterThan(0);
+      expect(baseDamage, `${unit.id}.baseDamage 须小于 BASE_MAX_HP / 5`).toBeLessThan(baseDamageCap);
+
+      expect(unit.spriteId, `${unit.id}.spriteId`).toBe(unit.id);
+      const sprite = PIXEL_SPRITE_MAP.get(unit.spriteId ?? '');
+      expect(sprite, `${unit.id} 像素点阵`).toBeDefined();
+      expect(sprite?.category).toBe('UNIT');
+      expect(sprite?.width).toBe(16);
+      expect(sprite?.height).toBe(16);
+    }
+
+    // 保留既有核心机制参数键名，确保简单兵种单测不回归
+    expect(requireUnit('A01').params.movingCritBps).toBe(20000);
+    expect(requireUnit('A02').params.reflectBps).toBe(8000);
+    expect(requireUnit('B01').params.reviveTicks).toBe(60);
+    expect(requireUnit('D01').params.hpLockTicks).toBe(40);
+    expect(requireUnit('D02').params.invincibleTicks).toBe(30);
+  });
+
+  it('2 个 Boss 补齐 baseDamage 与 spriteId 且对应像素点阵存在', () => {
+    for (const boss of PHASE1_BOSSES) {
+      expect(Number.isInteger(boss.baseDamage), `${boss.id}.baseDamage`).toBe(true);
+      const baseDamage = boss.baseDamage ?? -1;
+      expect(baseDamage, `${boss.id}.baseDamage 下限`).toBeGreaterThanOrEqual(90);
+      expect(baseDamage, `${boss.id}.baseDamage 上限`).toBeLessThanOrEqual(140);
+
+      expect(boss.spriteId, `${boss.id}.spriteId`).toBe(boss.id);
+      const sprite = PIXEL_SPRITE_MAP.get(boss.spriteId ?? '');
+      expect(sprite, `${boss.id} 像素点阵`).toBeDefined();
+      expect(sprite?.category).toBe('BOSS');
+      expect(sprite?.width).toBe(24);
+      expect(sprite?.height).toBe(24);
     }
   });
 });

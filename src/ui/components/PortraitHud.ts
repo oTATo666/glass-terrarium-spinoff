@@ -5,7 +5,14 @@ import type {
   PlayerCommand,
   UiAnchorSlot,
 } from '@/types';
-import { PROSPERITY_MAX, TICK_RATE } from '@/types';
+import {
+  BASE_MAX_HP,
+  DEPLOY_ENERGY_MAX,
+  MAX_HEARTS,
+  PROSPERITY_MAX,
+  TICK_RATE,
+} from '@/types';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export interface PortraitHudOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
@@ -20,16 +27,27 @@ const PHASE_LABELS: Readonly<Record<BattlePhase, string>> = {
   MATCH_END: '整局结束',
 };
 
-interface SideBarRefs {
+/** 底部实时部署能量条格数 */
+const ENERGY_SEGMENTS = 10;
+
+interface SidePanelRefs {
   readonly root: HTMLDivElement;
   readonly label: HTMLSpanElement;
-  readonly hearts: HTMLSpanElement;
+  readonly hearts: readonly HTMLSpanElement[];
   readonly unitCount: HTMLSpanElement;
+  readonly emergencyBadge: HTMLSpanElement;
   readonly hpText: HTMLSpanElement;
   readonly hpFill: HTMLDivElement;
   readonly prosperityValue: HTMLSpanElement;
   readonly prosperityFill: HTMLDivElement;
   readonly prosperityRow: HTMLDivElement;
+}
+
+interface EnergyBarRefs {
+  readonly root: HTMLDivElement;
+  readonly segments: readonly HTMLDivElement[];
+  readonly fills: readonly HTMLDivElement[];
+  readonly text: HTMLSpanElement;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -60,74 +78,108 @@ function setWidthPercent(node: HTMLElement, percent: number): void {
 }
 
 function ratioPercent(value: number, max: number): number {
-  if (max <= 0) return 0;
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) return 0;
   return (value * 100) / max;
 }
 
-function createSideBar(kind: 'enemy' | 'player'): SideBarRefs {
+function createSidePanel(kind: 'enemy' | 'player'): SidePanelRefs {
   const isEnemy = kind === 'enemy';
+  const accent = isEnemy ? C.crimson : C.cyan;
+  const accentDim = isEnemy ? C.crimsonDim : C.cyanDim;
+
   const root = createEl(
     'div',
-    isEnemy
-      ? 'position:absolute;left:0;right:0;top:0;padding:6px 10px 8px;box-sizing:border-box;background:linear-gradient(180deg,rgba(32,12,14,0.88),rgba(32,12,14,0));pointer-events:none;'
-      : 'position:absolute;left:0;right:0;bottom:0;padding:10px 10px 8px;box-sizing:border-box;background:linear-gradient(0deg,rgba(8,20,18,0.92),rgba(8,20,18,0));pointer-events:none;',
+    `position:relative;flex:1;min-width:0;box-sizing:border-box;padding:5px 6px 5px;background:${C.bgMid};border:2px solid ${accent};box-shadow:2px 2px 0 ${C.bgDeep};pointer-events:none;`,
   );
   root.className = isEnemy ? 'hud-side hud-side--enemy' : 'hud-side hud-side--player';
 
-  const row = createEl(
-    'div',
-    'display:flex;align-items:center;gap:8px;font-size:11px;line-height:1.2;',
-  );
+  // 第一行：阵营名 + 血量数值
+  const titleRow = createEl('div', 'display:flex;align-items:center;gap:4px;line-height:1.2;');
   const label = createEl(
     'span',
-    isEnemy
-      ? 'font-weight:700;color:#ffb3b3;white-space:nowrap;'
-      : 'font-weight:700;color:#9ff2c8;white-space:nowrap;',
+    `flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:${isEnemy ? '#ff8fa3' : C.cyan};letter-spacing:0.5px;text-shadow:1px 1px 0 ${C.bgDeep};`,
     '',
   );
-  const hearts = createEl('span', 'color:#ffd0d8;white-space:nowrap;', '');
-  const unitCount = createEl('span', 'color:#c9ddd8;white-space:nowrap;', '');
-  row.append(label, hearts, unitCount);
+  const hpText = createEl(
+    'span',
+    `flex:none;font-size:10px;font-weight:700;color:${isEnemy ? '#ffd0d8' : C.cyan};white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:1px 1px 0 ${C.bgDeep};`,
+    '',
+  );
+  titleRow.append(label, hpText);
 
+  // 紧凑血条
   const hpTrack = createEl(
     'div',
-    'margin-top:3px;height:10px;border-radius:999px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.16);overflow:hidden;',
+    `position:relative;margin-top:3px;height:12px;box-sizing:border-box;background:${C.bgDeep};border:1px solid ${accent};overflow:hidden;`,
   );
   const hpFill = createEl(
     'div',
-    isEnemy
-      ? 'height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#ff7a7a,#ffb36b);transition:width 0.12s linear;'
-      : 'height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#6fe3b6,#9fd6ff);transition:width 0.12s linear;',
+    `height:100%;width:0%;background:repeating-linear-gradient(90deg,rgba(0,0,0,0) 0 6px,rgba(0,0,0,0.22) 6px 8px),linear-gradient(90deg,${isEnemy ? `${C.crimson},#ff7a3d` : `${C.cyan},#3b8cff`});transition:width 0.12s linear;`,
   );
   hpTrack.append(hpFill);
-  const hpText = createEl('div', 'margin-top:2px;font-size:10px;opacity:0.82;text-align:right;', '');
 
+  // 第二行：心数像素图标 + 兵力角标 + 基地半血应急脉冲徽章
+  const badgeRow = createEl('div', 'display:flex;align-items:center;gap:4px;margin-top:3px;');
+  const heartsWrap = createEl(
+    'span',
+    'display:inline-flex;align-items:center;gap:1px;line-height:1;flex:none;',
+  );
+  const hearts: HTMLSpanElement[] = [];
+  for (let i = 0; i < MAX_HEARTS; i += 1) {
+    const heart = createEl(
+      'span',
+      `font-size:10px;line-height:1;color:#3a3558;text-shadow:1px 1px 0 ${C.bgDeep};`,
+      '♡',
+    );
+    hearts.push(heart);
+    heartsWrap.append(heart);
+  }
+  const unitCount = createEl(
+    'span',
+    `padding:1px 3px;box-sizing:border-box;border:1px solid ${accentDim};background:${C.bgOuter};color:${C.text};font-size:9px;font-weight:700;white-space:nowrap;`,
+    '',
+  );
+  const emergencyBadge = createEl(
+    'span',
+    `display:none;padding:1px 3px;box-sizing:border-box;border:1px solid ${C.bgDeep};background:${C.gold};color:${C.bgDeep};font-size:9px;font-weight:700;white-space:nowrap;box-shadow:1px 1px 0 ${C.bgDeep};`,
+    '应急脉冲',
+  );
+  badgeRow.append(heartsWrap, unitCount, emergencyBadge);
+
+  // 第三行：紧凑顺境值条
   const prosperityRow = createEl(
     'div',
-    isEnemy
-      ? 'display:flex;align-items:center;gap:6px;margin-top:4px;'
-      : 'display:flex;align-items:center;gap:6px;margin-top:4px;pointer-events:auto;',
+    `position:relative;display:flex;align-items:center;gap:4px;margin-top:3px;${isEnemy ? '' : 'pointer-events:auto;'}`,
   );
-  const prosperityLabel = createEl('span', 'font-size:10px;opacity:0.75;white-space:nowrap;', '顺境');
+  const prosperityLabel = createEl(
+    'span',
+    `font-size:9px;color:${C.textDim};white-space:nowrap;letter-spacing:0.5px;`,
+    '顺境',
+  );
   const prosperityTrack = createEl(
     'div',
-    'flex:1;height:8px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;',
+    `flex:1;height:7px;box-sizing:border-box;background:${C.bgDeep};border:1px solid ${accentDim};overflow:hidden;`,
   );
   const prosperityFill = createEl(
     'div',
-    'height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#ffd76a,#ff7b5a);transition:width 0.12s linear;',
+    `height:100%;width:0%;background:linear-gradient(90deg,${C.gold},#ff7a3d);transition:width 0.12s linear;`,
   );
   prosperityTrack.append(prosperityFill);
-  const prosperityValue = createEl('span', 'font-size:10px;opacity:0.85;white-space:nowrap;', '');
+  const prosperityValue = createEl(
+    'span',
+    `font-size:9px;color:${C.gold};white-space:nowrap;font-variant-numeric:tabular-nums;`,
+    '',
+  );
   prosperityRow.append(prosperityLabel, prosperityTrack, prosperityValue);
 
-  root.append(row, hpTrack, hpText, prosperityRow);
+  root.append(titleRow, hpTrack, badgeRow, prosperityRow);
 
   return {
     root,
     label,
     hearts,
     unitCount,
+    emergencyBadge,
     hpText,
     hpFill,
     prosperityValue,
@@ -136,18 +188,59 @@ function createSideBar(kind: 'enemy' | 'player'): SideBarRefs {
   };
 }
 
+function createEnergyBar(): EnergyBarRefs {
+  const root = createEl(
+    'div',
+    `position:absolute;left:8px;right:8px;bottom:8px;box-sizing:border-box;padding:6px 8px;background:rgba(11,10,24,0.95);border:2px solid ${C.gold};box-shadow:2px 2px 0 ${C.bgDeep};pointer-events:none;`,
+  );
+  const row = createEl('div', 'display:flex;align-items:center;gap:5px;');
+  const label = createEl(
+    'span',
+    `font-size:9px;font-weight:700;color:${C.gold};white-space:nowrap;letter-spacing:0.5px;text-shadow:1px 1px 0 ${C.bgDeep};`,
+    '部署能量',
+  );
+  const segmentsWrap = createEl('div', 'flex:1;display:flex;gap:2px;height:11px;');
+  const segments: HTMLDivElement[] = [];
+  const fills: HTMLDivElement[] = [];
+  for (let i = 0; i < ENERGY_SEGMENTS; i += 1) {
+    const segment = createEl(
+      'div',
+      `flex:1;position:relative;height:100%;box-sizing:border-box;background:${C.bgDeep};border:1px solid #2c2850;overflow:hidden;`,
+    );
+    const fill = createEl(
+      'div',
+      `height:100%;width:0%;background:${C.gold};transition:width 0.08s linear;`,
+    );
+    segment.append(fill);
+    segments.push(segment);
+    fills.push(fill);
+    segmentsWrap.append(segment);
+  }
+  const text = createEl(
+    'span',
+    `font-size:10px;font-weight:700;color:${C.gold};white-space:nowrap;font-variant-numeric:tabular-nums;min-width:44px;text-align:right;text-shadow:1px 1px 0 ${C.bgDeep};`,
+    '0/100',
+  );
+  row.append(label, segmentsWrap, text);
+  root.append(row);
+  return { root, segments, fills, text };
+}
+
 /**
- * 9:16 竖屏顶部/底部 HUD：
- * 双方血条、心数、兵力数、顺境值条、2 倍速按钮、Boss 血条、章节名横幅、即死红线预警条。
- * 按冻结契约：血条互换后的展示数值由核心写入 HudViewModel，本组件只读渲染，
- * 仅在 hud.isHpSwapped 为 true 时给出「视觉互换提示」，不计算任何战斗/概率/顺境数值。
+ * 9:16 竖屏 HUD（暗调蓝紫玻璃温室 × 绯红故障像素风）：
+ * - 顶部紧凑双 1000 血条面板（我方冷青 / 敌方绯红）、心数像素图标、兵力角标、基地半血应急脉冲徽章；
+ * - 紧凑顺境值条与阶段/回合徽章、绯红故障风格 Boss 血条/章节横幅/即死红线预警条；
+ * - 底部 10 格像素实时部署能量条（缺省 0/100）。
+ * 按冻结契约：所有数值只读渲染自 HudViewModel，组件内部不计算任何战斗/概率/顺境/能量回复/血量互换；
+ * 血条互换期间仅切换 .hud-hp-swapped class，不弹任何剧透文字。
  */
 export class PortraitHud {
   readonly element: HTMLDivElement;
   private readonly onCommand: (cmd: PlayerCommand) => void;
   private readonly anchors = new Map<UiAnchorSlot, HTMLElement>();
-  private readonly enemyBar: SideBarRefs;
-  private readonly playerBar: SideBarRefs;
+  private readonly enemyBar: SidePanelRefs;
+  private readonly playerBar: SidePanelRefs;
+  private readonly energyBar: EnergyBarRefs;
   private readonly phaseEl: HTMLSpanElement;
   private readonly countdownEl: HTMLSpanElement;
   private readonly bossPanelEl: HTMLDivElement;
@@ -156,7 +249,6 @@ export class PortraitHud {
   private readonly bossHpTextEl: HTMLDivElement;
   private readonly chapterBannerEl: HTMLDivElement;
   private readonly redlineBarEl: HTMLDivElement;
-  private readonly swapHintEl: HTMLDivElement;
   private readonly speedBtn: HTMLButtonElement;
   private latestHud: HudViewModel | null = null;
 
@@ -164,19 +256,24 @@ export class PortraitHud {
     this.onCommand = options.onCommand;
     this.element = createEl(
       'div',
-      'position:absolute;inset:0;pointer-events:none;font-family:inherit;color:#e8f1ee;font-size:11px;line-height:1.3;',
+      `position:absolute;inset:0;pointer-events:none;font-family:${PIXEL_FONT_FAMILY};color:${C.text};font-size:11px;line-height:1.25;font-variant-numeric:tabular-nums;`,
     );
     this.element.className = 'portrait-hud';
 
-    // 顶部（敌方）与底部（我方）血条区
-    this.enemyBar = createSideBar('enemy');
-    this.playerBar = createSideBar('player');
-    this.element.append(this.enemyBar.root, this.playerBar.root);
+    // 顶部：紧凑双 1000 血条面板（我方左 / 敌方右）
+    const topHud = createEl(
+      'div',
+      `position:absolute;left:0;right:0;top:0;padding:6px 8px 8px;box-sizing:border-box;display:flex;align-items:stretch;gap:6px;background:linear-gradient(180deg,rgba(11,10,24,0.97) 0%,rgba(11,10,24,0.86) 78%,rgba(11,10,24,0) 100%);pointer-events:none;`,
+    );
+    this.playerBar = createSidePanel('player');
+    this.enemyBar = createSidePanel('enemy');
+    topHud.append(this.playerBar.root, this.enemyBar.root);
+    this.element.append(topHud);
 
-    // 锚点：我方血条角落（供 UI_HIDDEN_AVATAR 挂载）
+    // 锚点：我方血条角落（供 UI_HIDDEN_AVATAR 挂载；无化身时透明不遮挡数值）
     const hpCornerAnchor = createEl(
       'div',
-      'position:absolute;right:10px;top:-36px;width:34px;height:34px;box-sizing:border-box;border:1px dashed rgba(200,243,230,0.6);border-radius:9px;pointer-events:auto;',
+      'position:absolute;right:5px;top:22px;width:30px;height:30px;box-sizing:border-box;background:transparent;pointer-events:none;z-index:6;',
     );
     hpCornerAnchor.setAttribute('data-ui-anchor', 'HP_BAR_CORNER');
     this.playerBar.root.append(hpCornerAnchor);
@@ -187,67 +284,71 @@ export class PortraitHud {
     prosperityRowEl.setAttribute('data-ui-anchor', 'PROSPERITY_BAR');
     this.anchors.set('PROSPERITY_BAR', prosperityRowEl);
 
-    // 顶部中央：回合/阶段 + 倒计时
+    // 顶部中央：回合/阶段 + 倒计时像素徽章
     const centerInfo = createEl(
       'div',
-      'position:absolute;left:50%;top:62px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:999px;background:rgba(10,22,20,0.8);border:1px solid rgba(154,214,198,0.28);font-size:10px;white-space:nowrap;',
+      `position:absolute;left:50%;top:96px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:3px 8px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:10px;white-space:nowrap;z-index:4;`,
     );
-    this.phaseEl = createEl('span', 'color:#c8f3e6;font-weight:700;', '');
-    this.countdownEl = createEl('span', 'color:#ffd76a;', '');
+    this.phaseEl = createEl(
+      'span',
+      `color:${C.cyan};font-weight:700;letter-spacing:0.5px;`,
+      '',
+    );
+    this.countdownEl = createEl('span', `color:${C.gold};font-weight:700;`, '');
     centerInfo.append(this.phaseEl, this.countdownEl);
     this.element.append(centerInfo);
 
-    // Boss 血条
+    // 绯红故障风格 Boss 血条
     this.bossPanelEl = createEl(
       'div',
-      'position:absolute;left:8%;right:8%;top:96px;display:none;box-sizing:border-box;padding:6px 10px;border-radius:10px;background:rgba(36,14,18,0.88);border:1px solid rgba(255,140,140,0.45);',
+      `position:absolute;left:6%;right:6%;top:128px;display:none;box-sizing:border-box;padding:6px 8px;background:${C.bgMid};border:2px solid ${C.crimson};box-shadow:3px 3px 0 ${C.bgDeep};`,
     );
-    this.bossNameEl = createEl('div', 'font-size:12px;font-weight:700;color:#ffd0d0;', '');
+    this.bossNameEl = createEl(
+      'div',
+      `font-size:11px;font-weight:700;color:#ffd0d8;letter-spacing:0.5px;text-shadow:1px 0 ${C.cyan},-1px 0 ${C.crimson};`,
+      '',
+    );
     const bossHpTrack = createEl(
       'div',
-      'margin-top:3px;height:9px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;',
+      `margin-top:4px;height:10px;box-sizing:border-box;background:${C.bgDeep};border:1px solid ${C.crimson};overflow:hidden;`,
     );
     this.bossHpFillEl = createEl(
       'div',
-      'height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#ff5f6d,#ffc371);transition:width 0.12s linear;',
+      `height:100%;width:0%;background:repeating-linear-gradient(90deg,rgba(0,0,0,0) 0 6px,rgba(0,0,0,0.25) 6px 8px),linear-gradient(90deg,${C.crimson},#ff7a3d);transition:width 0.12s linear;`,
     );
     bossHpTrack.append(this.bossHpFillEl);
-    this.bossHpTextEl = createEl('div', 'margin-top:2px;font-size:10px;opacity:0.85;text-align:right;', '');
+    this.bossHpTextEl = createEl(
+      'div',
+      `margin-top:2px;font-size:9px;color:#ffb3c1;text-align:right;font-variant-numeric:tabular-nums;`,
+      '',
+    );
     this.bossPanelEl.append(this.bossNameEl, bossHpTrack, this.bossHpTextEl);
     this.element.append(this.bossPanelEl);
 
     // 章节名横幅
     this.chapterBannerEl = createEl(
       'div',
-      'position:absolute;left:50%;top:19%;transform:translateX(-50%);width:86%;box-sizing:border-box;display:none;padding:8px 10px;border-radius:10px;background:rgba(38,14,10,0.88);border:1px solid rgba(255,196,120,0.6);color:#ffe9a8;font-size:14px;font-weight:700;text-align:center;',
+      `position:absolute;left:50%;top:22%;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:7px 10px;background:${C.bgMid};border:2px solid ${C.gold};box-shadow:3px 3px 0 ${C.bgDeep};color:${C.gold};font-size:13px;font-weight:700;text-align:center;letter-spacing:1px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};`,
     );
     this.element.append(this.chapterBannerEl);
 
     // 即死红线预警条
     this.redlineBarEl = createEl(
       'div',
-      'position:absolute;left:50%;top:33%;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:6px 10px;border-radius:8px;background:rgba(150,16,16,0.92);border:1px solid #ff8a8a;color:#ffffff;font-size:11px;font-weight:700;text-align:center;',
+      `position:absolute;left:50%;top:35%;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:6px 10px;background:#3a0a16;border:2px solid ${C.crimson};box-shadow:2px 2px 0 ${C.bgDeep};color:#ffe8ec;font-size:11px;font-weight:700;text-align:center;letter-spacing:0.5px;`,
     );
     this.element.append(this.redlineBarEl);
-
-    // 血条互换视觉提示
-    this.swapHintEl = createEl(
-      'div',
-      'position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);display:none;padding:4px 10px;border-radius:999px;background:rgba(58,36,92,0.9);border:1px solid rgba(190,160,255,0.7);color:#e6dcff;font-size:10px;font-weight:700;white-space:nowrap;',
-      '血条互换中（纯视觉提示）',
-    );
-    this.element.append(this.swapHintEl);
 
     // 2 倍速按钮（锚点：SPEED_BTN，外层用 div 包裹，避免 UI_HIDDEN_AVATAR 按钮嵌套按钮导致事件冒泡）
     const speedAnchor = createEl(
       'div',
-      'position:absolute;right:8px;top:62px;pointer-events:auto;z-index:5;',
+      'position:absolute;right:8px;top:96px;pointer-events:auto;z-index:6;',
     );
     speedAnchor.setAttribute('data-ui-anchor', 'SPEED_BTN');
     this.speedBtn = createEl(
       'button',
-      'display:block;padding:6px 10px;border-radius:8px;border:1px solid rgba(154,214,198,0.5);background:rgba(16,32,30,0.9);color:#c8f3e6;font-size:11px;font-weight:700;cursor:pointer;',
-      '2x 加速：关',
+      `display:block;padding:4px 8px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:10px;font-weight:700;line-height:1.2;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};white-space:nowrap;`,
+      '2x加速 关',
     );
     this.speedBtn.type = 'button';
     this.speedBtn.addEventListener('click', () => {
@@ -258,6 +359,10 @@ export class PortraitHud {
     speedAnchor.append(this.speedBtn);
     this.element.append(speedAnchor);
     this.anchors.set('SPEED_BTN', speedAnchor);
+
+    // 底部：10 格像素实时部署能量条
+    this.energyBar = createEnergyBar();
+    this.element.append(this.energyBar.root);
   }
 
   /** 渲染一帧只读 HUD 视图模型 */
@@ -266,6 +371,7 @@ export class PortraitHud {
 
     this.renderSide(this.enemyBar, hud.enemy);
     this.renderSide(this.playerBar, hud.player);
+    this.renderEnergy(hud.player);
 
     setText(this.phaseEl, `第 ${hud.round} 回合 · ${PHASE_LABELS[hud.phase]}`);
     setText(this.countdownEl, `倒计时 ${hud.countdownDisplayedSec}s`);
@@ -293,19 +399,26 @@ export class PortraitHud {
         this.redlineBarEl,
         `即死红线预警：${hud.redlineWarningText}（剩余 ${remainingSec}s）`,
       );
+      // 基于逻辑 tick 的确定性故障闪烁（不使用任何原生时间 API）
+      this.redlineBarEl.style.background = hud.tick % 10 < 5 ? '#6b1024' : '#3a0a16';
     } else {
       this.redlineBarEl.style.display = 'none';
     }
 
-    // 血条互换期间不做剧透文字提示，仅切换 .hud-hp-swapped 供轻量视觉故障效果使用
-    this.swapHintEl.style.display = 'none';
+    // 血条互换期间不弹任何剧透文字，仅切换 .hud-hp-swapped 供轻量视觉故障效果使用
     this.element.classList.toggle('hud-hp-swapped', hud.isHpSwapped);
 
-    setText(this.speedBtn, hud.speed2xActive ? '2x 加速：开' : '2x 加速：关');
+    setText(this.speedBtn, hud.speed2xActive ? '2x加速 开' : '2x加速 关');
     this.speedBtn.setAttribute('aria-pressed', hud.speed2xActive ? 'true' : 'false');
-    this.speedBtn.style.background = hud.speed2xActive
-      ? 'rgba(80,170,120,0.92)'
-      : 'rgba(16,32,30,0.9)';
+    if (hud.speed2xActive) {
+      this.speedBtn.style.background = C.cyan;
+      this.speedBtn.style.color = C.bgOuter;
+      this.speedBtn.style.borderColor = C.gold;
+    } else {
+      this.speedBtn.style.background = C.bgMid;
+      this.speedBtn.style.color = C.cyan;
+      this.speedBtn.style.borderColor = C.cyan;
+    }
   }
 
   /** 暴露锚点 DOM（SPEED_BTN / HP_BAR_CORNER / PROSPERITY_BAR）供 UI_HIDDEN_AVATAR 挂载 */
@@ -321,13 +434,47 @@ export class PortraitHud {
     this.element.remove();
   }
 
-  private renderSide(refs: SideBarRefs, side: HudSideView): void {
+  private renderSide(refs: SidePanelRefs, side: HudSideView): void {
     setText(refs.label, side.label);
-    setText(refs.hearts, `心 ×${side.hearts}`);
+    for (let i = 0; i < refs.hearts.length; i += 1) {
+      const heart = refs.hearts[i];
+      const filled = i < side.hearts;
+      setText(heart, filled ? '♥' : '♡');
+      heart.style.color = filled ? C.crimson : '#3a3558';
+    }
     setText(refs.unitCount, `兵力 ${side.unitCount}`);
-    setText(refs.hpText, `${side.hp}/${side.maxHp}`);
-    setWidthPercent(refs.hpFill, ratioPercent(side.hp, side.maxHp));
+
+    const pulseReady = side.emergencyPulseReady === true;
+    const pulseFlashing = pulseReady && (side.emergencyPulseFlashTicks ?? 0) > 0;
+    refs.emergencyBadge.style.display = pulseReady ? 'inline-block' : 'none';
+    if (pulseReady) {
+      setText(refs.emergencyBadge, pulseFlashing ? '脉冲爆发' : '应急脉冲');
+      refs.emergencyBadge.style.background = pulseFlashing ? C.crimson : C.gold;
+      refs.emergencyBadge.style.color = pulseFlashing ? '#ffffff' : C.bgDeep;
+    }
+
+    const maxHp = side.maxHp > 0 ? side.maxHp : BASE_MAX_HP;
+    setText(refs.hpText, `${side.hp}/${side.maxHp > 0 ? side.maxHp : BASE_MAX_HP}`);
+    setWidthPercent(refs.hpFill, ratioPercent(side.hp, maxHp));
     setText(refs.prosperityValue, `${side.prosperity.value}/${PROSPERITY_MAX}`);
     setWidthPercent(refs.prosperityFill, ratioPercent(side.prosperity.value, PROSPERITY_MAX));
+  }
+
+  private renderEnergy(side: HudSideView): void {
+    const rawMax = side.deployEnergyMax ?? DEPLOY_ENERGY_MAX;
+    const energyMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : DEPLOY_ENERGY_MAX;
+    const rawEnergy = side.deployEnergy ?? 0;
+    const energy = Number.isFinite(rawEnergy)
+      ? Math.max(0, Math.min(energyMax, rawEnergy))
+      : 0;
+    const ratio = energy / energyMax;
+
+    for (let i = 0; i < this.energyBar.fills.length; i += 1) {
+      const segmentRatio = Math.max(0, Math.min(1, ratio * ENERGY_SEGMENTS - i));
+      setWidthPercent(this.energyBar.fills[i], segmentRatio * 100);
+      this.energyBar.segments[i].style.borderColor =
+        segmentRatio > 0 ? C.gold : '#2c2850';
+    }
+    setText(this.energyBar.text, `${energy}/${energyMax}`);
   }
 }

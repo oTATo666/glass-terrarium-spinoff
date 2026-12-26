@@ -7,11 +7,17 @@ import type {
   UnitConfig,
   UnitId,
 } from '@/types';
-import { MAX_SYSTEM_SLOTS } from '@/types';
+import { DEPLOY_ENERGY_MAX, MAX_SYSTEM_SLOTS } from '@/types';
 import { SYSTEM_CONFIGS } from './systems';
 
 /** 三选一卡槽数量上限 */
 export const DRAFT_OPTION_COUNT = 3;
+/** 缺省 SPAWN 卡部署能量费用 */
+const DEFAULT_SPAWN_CARD_COST = 25;
+/** DOUBLE 翻倍卡相对基础兵种部署费用的上浮值 */
+const DOUBLE_CARD_COST_SURCHARGE = 20;
+/** DRAW_SYSTEM 残缺系统卡部署能量费用 */
+const SYSTEM_CARD_COST = 35;
 /** 高回合阈值：round >= 3 时允许出现 DRAW_SYSTEM 抽系统卡 */
 export const DRAFT_HIGH_ROUND_THRESHOLD = 3;
 /** 低心数阈值：heartsRemaining <= 2 时允许出现 DRAW_SYSTEM 抽系统卡 */
@@ -73,6 +79,8 @@ function buildSpawnCard(input: DraftContextInput, slotIndex: number, config: Uni
     powerScore: config.powerScore * spawnCount,
     isBlackedOut: false,
     dodgeRemaining: 0,
+    cost: config.deployCost ?? DEFAULT_SPAWN_CARD_COST,
+    spriteId: config.spriteId ?? config.id,
   };
 }
 
@@ -93,6 +101,11 @@ function buildDoubleCard(
     powerScore: config.powerScore * boardCount,
     isBlackedOut: false,
     dodgeRemaining: 0,
+    cost: Math.min(
+      DEPLOY_ENERGY_MAX,
+      (config.deployCost ?? DEFAULT_SPAWN_CARD_COST) + DOUBLE_CARD_COST_SURCHARGE,
+    ),
+    spriteId: config.spriteId ?? config.id,
   };
 }
 
@@ -112,6 +125,8 @@ function buildSystemCard(
     powerScore: 0,
     isBlackedOut: false,
     dodgeRemaining: 0,
+    cost: SYSTEM_CARD_COST,
+    spriteId: null,
   };
 }
 
