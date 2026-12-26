@@ -10,7 +10,7 @@ const debugDrawer = document.getElementById('debug-drawer');
 
 if (canvas && hudRoot) {
   const platform = createDouyinMockAdapter();
-  const engine = new BattleEngine({ seed: 20261226, platform });
+  const engine = new BattleEngine({ seed: 20261226, scenario: 'SIEGE_NIGHTMARE', platform });
   const renderer = new WebCanvasRenderer(canvas, hudRoot);
 
   renderer.mount((cmd) => {
@@ -60,6 +60,7 @@ if (canvas && hudRoot) {
     scenarioGrid.className = 'dbg-grid';
 
     const scenarios: readonly { id: PlayScenarioId; label: string }[] = [
+      { id: 'SIEGE_NIGHTMARE', label: '🔥 阴间围城' },
       { id: 'PVP_STANDARD', label: '标准 PvP' },
       { id: 'BOSS_LANDLADY', label: '记仇老板娘' },
       { id: 'BOSS_HIVE', label: '废案母巢' },

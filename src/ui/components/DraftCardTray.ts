@@ -103,8 +103,9 @@ export class DraftCardTray {
       const hud = this.latestHud;
       if (!hud) return;
       const isDraftPhase = hud.phase === 'DRAFT';
-      const isCombatDeploy = hud.phase === 'COMBAT' && hud.realTimeDeployEnabled === true;
-      if (!isDraftPhase && !isCombatDeploy) return;
+      const isRealtimeDeploy =
+        (hud.phase === 'COMBAT' || hud.phase === 'PREP') && hud.realTimeDeployEnabled === true;
+      if (!isDraftPhase && !isRealtimeDeploy) return;
       this.onCommand({ type: 'REFRESH_DRAFT', tick: hud.tick });
     });
     this.element.append(this.refreshBtn);
@@ -115,7 +116,8 @@ export class DraftCardTray {
     this.latestHud = hud;
 
     const isDraftPhase = hud.phase === 'DRAFT';
-    const isCombatDeploy = hud.phase === 'COMBAT' && hud.realTimeDeployEnabled === true;
+    const isCombatDeploy =
+      (hud.phase === 'COMBAT' || hud.phase === 'PREP') && hud.realTimeDeployEnabled === true;
     const trayActive = isDraftPhase || isCombatDeploy;
 
     // 刷新按钮：DRAFT 或战斗实时派兵阶段可见可点，并展示能量费用角标
@@ -224,7 +226,10 @@ export class DraftCardTray {
       if (!hud) return;
       if (hud.phase === 'DRAFT') {
         this.onCommand({ type: 'SELECT_CARD', cardId: card.cardId, tick: hud.tick });
-      } else if (hud.phase === 'COMBAT' && hud.realTimeDeployEnabled === true) {
+      } else if (
+        (hud.phase === 'COMBAT' || hud.phase === 'PREP') &&
+        hud.realTimeDeployEnabled === true
+      ) {
         this.onCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: hud.tick });
       }
     });

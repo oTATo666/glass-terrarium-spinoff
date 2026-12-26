@@ -12,14 +12,21 @@ import {
   PROSPERITY_MAX,
   TICK_RATE,
 } from '@/types';
-import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C, createPixelIconCanvas } from './pixelCanvas';
 
 export interface PortraitHudOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
 }
 
+const MODE_BUTTONS: readonly { id: string; label: string }[] = [
+  { id: 'SIEGE_NIGHTMARE', label: '🔥阴间围城' },
+  { id: 'PVP_STANDARD', label: '⚔标准对推' },
+  { id: 'BOSS_LANDLADY', label: '✂老板娘' },
+  { id: 'BOSS_HIVE', label: '👁母巢' },
+];
+
 const PHASE_LABELS: Readonly<Record<BattlePhase, string>> = {
-  PREP: '准备阶段',
+  PREP: '来袭警报',
   DRAFT: '选牌阶段',
   COMBAT: '战斗阶段',
   BOSS_INTERVENTION: 'Boss 介入',
@@ -250,6 +257,14 @@ export class PortraitHud {
   private readonly chapterBannerEl: HTMLDivElement;
   private readonly redlineBarEl: HTMLDivElement;
   private readonly speedBtn: HTMLButtonElement;
+  private readonly modeButtons = new Map<string, HTMLButtonElement>();
+  private readonly briefingEl: HTMLDivElement;
+  private readonly briefingTitleEl: HTMLDivElement;
+  private readonly briefingSubtitleEl: HTMLDivElement;
+  private readonly briefingEntriesEl: HTMLDivElement;
+  private readonly briefingHintEl: HTMLDivElement;
+  private readonly briefingStartBtn: HTMLButtonElement;
+  private lastBriefingKey = '';
   private latestHud: HudViewModel | null = null;
 
   constructor(options: PortraitHudOptions) {
@@ -284,10 +299,31 @@ export class PortraitHud {
     prosperityRowEl.setAttribute('data-ui-anchor', 'PROSPERITY_BAR');
     this.anchors.set('PROSPERITY_BAR', prosperityRowEl);
 
+    // 顶部主模式切换栏（直接暴露在游戏主界面顶部，不藏在调试抽屉）
+    const modeBar = createEl(
+      'div',
+      `position:absolute;left:50%;top:94px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;pointer-events:auto;z-index:7;white-space:nowrap;`,
+    );
+    for (const item of MODE_BUTTONS) {
+      const btn = createEl(
+        'button',
+        `padding:2px 6px;border-radius:0;border:2px solid ${C.cyanDim};background:${C.bgOuter};color:${C.textDim};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`,
+        item.label,
+      );
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        const hud = this.latestHud;
+        this.onCommand({ type: 'SWITCH_SCENARIO', scenario: item.id, tick: hud?.tick ?? 0 });
+      });
+      this.modeButtons.set(item.id, btn);
+      modeBar.append(btn);
+    }
+    this.element.append(modeBar);
+
     // 顶部中央：回合/阶段 + 倒计时像素徽章
     const centerInfo = createEl(
       'div',
-      `position:absolute;left:50%;top:96px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:3px 8px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:10px;white-space:nowrap;z-index:4;`,
+      `position:absolute;left:50%;top:124px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:3px 8px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:10px;white-space:nowrap;z-index:4;`,
     );
     this.phaseEl = createEl(
       'span',
@@ -301,7 +337,7 @@ export class PortraitHud {
     // 绯红故障风格 Boss 血条
     this.bossPanelEl = createEl(
       'div',
-      `position:absolute;left:6%;right:6%;top:128px;display:none;box-sizing:border-box;padding:6px 8px;background:${C.bgMid};border:2px solid ${C.crimson};box-shadow:3px 3px 0 ${C.bgDeep};`,
+      `position:absolute;left:6%;right:6%;top:156px;display:none;box-sizing:border-box;padding:6px 8px;background:${C.bgMid};border:2px solid ${C.crimson};box-shadow:3px 3px 0 ${C.bgDeep};`,
     );
     this.bossNameEl = createEl(
       'div',
@@ -339,10 +375,54 @@ export class PortraitHud {
     );
     this.element.append(this.redlineBarEl);
 
+    // 来袭警报 / 备战波次预览面板（PREP 阶段显示）
+    this.briefingEl = createEl(
+      'div',
+      `position:absolute;left:6%;right:6%;top:31%;display:none;box-sizing:border-box;padding:10px 10px 9px;background:rgba(15,10,28,0.95);border:2px solid ${C.crimson};box-shadow:4px 4px 0 ${C.bgDeep};pointer-events:auto;z-index:8;text-align:center;`,
+    );
+    this.briefingTitleEl = createEl(
+      'div',
+      `font-size:13px;font-weight:700;color:${C.gold};letter-spacing:0.8px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};`,
+      '',
+    );
+    this.briefingSubtitleEl = createEl(
+      'div',
+      `margin-top:3px;font-size:10px;color:#ffd0d8;font-weight:700;`,
+      '',
+    );
+    this.briefingEntriesEl = createEl(
+      'div',
+      'display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:8px;',
+    );
+    this.briefingHintEl = createEl(
+      'div',
+      `margin-top:8px;padding:4px 6px;background:${C.bgDeep};border:1px solid ${C.cyanDim};color:${C.cyan};font-size:9px;line-height:1.35;`,
+      '',
+    );
+    this.briefingStartBtn = createEl(
+      'button',
+      `margin-top:8px;padding:5px 14px;border-radius:0;border:2px solid ${C.bgDeep};background:${C.gold};color:${C.bgDeep};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.crimson};`,
+      '⚔ 立即开战',
+    );
+    this.briefingStartBtn.type = 'button';
+    this.briefingStartBtn.addEventListener('click', () => {
+      const hud = this.latestHud;
+      if (!hud) return;
+      this.onCommand({ type: 'START_COMBAT_NOW', tick: hud.tick });
+    });
+    this.briefingEl.append(
+      this.briefingTitleEl,
+      this.briefingSubtitleEl,
+      this.briefingEntriesEl,
+      this.briefingHintEl,
+      this.briefingStartBtn,
+    );
+    this.element.append(this.briefingEl);
+
     // 2 倍速按钮（锚点：SPEED_BTN，外层用 div 包裹，避免 UI_HIDDEN_AVATAR 按钮嵌套按钮导致事件冒泡）
     const speedAnchor = createEl(
       'div',
-      'position:absolute;right:8px;top:96px;pointer-events:auto;z-index:6;',
+      'position:absolute;right:8px;top:124px;pointer-events:auto;z-index:6;',
     );
     speedAnchor.setAttribute('data-ui-anchor', 'SPEED_BTN');
     this.speedBtn = createEl(
@@ -375,6 +455,52 @@ export class PortraitHud {
 
     setText(this.phaseEl, `第 ${hud.round} 回合 · ${PHASE_LABELS[hud.phase]}`);
     setText(this.countdownEl, `倒计时 ${hud.countdownDisplayedSec}s`);
+
+    // 同步顶部主模式按钮高亮态
+    const activeMode = hud.activeScenarioId ?? 'SIEGE_NIGHTMARE';
+    for (const [id, btn] of this.modeButtons) {
+      const selected = id === activeMode;
+      btn.style.borderColor = selected
+        ? id === 'SIEGE_NIGHTMARE'
+          ? C.crimson
+          : C.cyan
+        : C.cyanDim;
+      btn.style.background = selected
+        ? id === 'SIEGE_NIGHTMARE'
+          ? '#3a0a16'
+          : '#163042'
+        : C.bgOuter;
+      btn.style.color = selected ? C.gold : C.textDim;
+    }
+
+    // 渲染来袭警报 / 备战预览面板
+    const briefing = hud.waveBriefing ?? null;
+    if (hud.phase === 'PREP' && briefing !== null) {
+      this.briefingEl.style.display = 'block';
+      setText(this.briefingTitleEl, briefing.title);
+      setText(this.briefingSubtitleEl, briefing.subtitle);
+      setText(this.briefingHintEl, briefing.counterHint);
+      setText(this.briefingStartBtn, `⚔ 立即开战 (${briefing.countdownSec}s)`);
+
+      const key = `${hud.round}:${briefing.entries.map((e) => `${e.unitId}x${e.count}`).join(',')}`;
+      if (key !== this.lastBriefingKey) {
+        this.lastBriefingKey = key;
+        const nodes: HTMLElement[] = [];
+        for (const entry of briefing.entries) {
+          const chip = createEl(
+            'div',
+            `display:flex;align-items:center;gap:4px;padding:3px 6px;background:${entry.isBoss ? '#2c0f2e' : C.bgMid};border:1px solid ${entry.isBoss ? C.purple : C.crimson};font-size:10px;color:${entry.isBoss ? C.gold : C.text};font-weight:700;`,
+          );
+          const icon = createPixelIconCanvas(entry.spriteId, 2);
+          const label = createEl('span', '', `${entry.name} ×${entry.count}`);
+          chip.append(icon, label);
+          nodes.push(chip);
+        }
+        this.briefingEntriesEl.replaceChildren(...nodes);
+      }
+    } else {
+      this.briefingEl.style.display = 'none';
+    }
 
     if (hud.bossName !== null) {
       this.bossPanelEl.style.display = 'block';

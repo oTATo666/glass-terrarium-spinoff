@@ -34,10 +34,12 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['ANTI_MOVING', 'RANGED'],
     mechanismSummary:
-      '只锁定正在移动的敌人并打出暴击伤害（暴击倍率 params.movingCritBps = 20000）；对原地站桩单位完全无视，没有移动目标时不出手。',
+      '只锁定正在移动的敌人并打出 300% 暴击伤害（params.movingCritBps = 30000）与小范围溅射（splashRadius = 700, splashRatioBps = 6500）；对原地站桩单位完全无视，没有移动目标时不出手。',
     counterSummary: '远程站桩炮台白嫖；用站桩前排与远程输出规避其锁定。',
     params: {
-      movingCritBps: 20000,
+      movingCritBps: 30000,
+      splashRadius: 700,
+      splashRatioBps: 6500,
     },
   },
   {
@@ -66,10 +68,10 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['REFLECT', 'MELEE'],
     mechanismSummary:
-      '仅反弹 80%（params.reflectBps = 8000）的直接伤害给攻击者；派生反伤事件传播深度固定为 1，严防无限反伤；被 POLLUTED 污染时反伤失效。',
+      '反弹 135%（params.reflectBps = 13500）的直接伤害为真实伤害给攻击者；派生反伤事件传播深度固定为 1，严防无限反伤；被 POLLUTED 污染时反伤失效。',
     counterSummary: '用积水/中毒/减速污染镜面即可破反伤。',
     params: {
-      reflectBps: 8000,
+      reflectBps: 13500,
       reflectMaxDepth: 1,
     },
   },
@@ -132,12 +134,12 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['PUDDLE_ZONE', 'MELEE'],
     mechanismSummary:
-      '每 20 ticks 在脚下留下 PUDDLE 积水区；身处己方积水区获得 BUFF_HASTE，并对区内敌人施加 SLOWED 与 POLLUTED（污染克制 A02 镜面行者）。',
+      '落地立即铺水，此后每 16 ticks 在脚下留下大范围 PUDDLE 积水区（半径 1500）；身处己方积水区获得 BUFF_HASTE，并对任意己方积水区内敌人施加 SLOWED 与 POLLUTED（1 只即可污染整排 A02 镜面行者）。',
     counterSummary: '开局快速击杀不让铺水；干燥区极脆，远离积水区作战。',
     params: {
-      puddleIntervalTicks: 20,
-      puddleLifetimeTicks: 100,
-      puddleRadius: 600,
+      puddleIntervalTicks: 16,
+      puddleLifetimeTicks: 140,
+      puddleRadius: 1500,
       puddleSlowBps: 3000,
       puddleHasteBps: 3000,
       puddleStatusTicks: 40,
@@ -240,10 +242,10 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
       collisionRadius: 220,
     },
     tags: ['ANTI_GIMMICK_FIELD', 'MELEE'],
-    mechanismSummary: '展开「禁止花活」领域，区内敌人的无敌、闪避、分身全部失效。',
+    mechanismSummary: '展开超大范围「禁止花活」领域（半径 2600），进场与脉冲瞬间剥除敌人无敌/闪避，并直接震碎抹除区内所有分身单位。',
     counterSummary: '身板偏脆，怕开局堵门秒杀。',
     params: {
-      fieldRadius: 1400,
+      fieldRadius: 2600,
       fieldDurationTicks: 120,
     },
   },
@@ -272,12 +274,12 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
       collisionRadius: 200,
     },
     tags: ['TIME_REWIND'],
-    mechanismSummary: '不主动攻击；每 4 秒回拨周围 2 秒时间，重置敌人复活读条或退回大招。',
+    mechanismSummary: '不主动攻击；落地立刻脉冲，此后每 3 秒回拨大范围（半径 2600）2 秒时间，直接抹除处于复活读条（REVIVING）中的敌人并还原被夺舍单位。',
     counterSummary: '范围 AOE 顺带清理。',
     params: {
-      rewindIntervalTicks: 80,
+      rewindIntervalTicks: 60,
       rewindWindowTicks: 40,
-      rewindRadius: 1200,
+      rewindRadius: 2600,
     },
   },
   {

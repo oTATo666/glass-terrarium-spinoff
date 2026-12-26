@@ -1,8 +1,8 @@
 import type { RuleContext, UnitBehavior, UnitRuntimeState, Vec2Int } from '@/types';
 
-const DEFAULT_INTERVAL_TICKS = 80; // 4s
+const DEFAULT_INTERVAL_TICKS = 60; // 3s
 const DEFAULT_REWIND_TICKS = 40; // 2s
-const DEFAULT_RADIUS = 1200;
+const DEFAULT_RADIUS = 2600;
 
 export interface TimeCatRewindHook {
   onRewindPulse(
@@ -14,9 +14,20 @@ export interface TimeCatRewindHook {
   ): void;
 }
 
+function triggerPulse(
+  self: UnitRuntimeState,
+  ctx: RuleContext,
+  hook: TimeCatRewindHook,
+): void {
+  const cfg = ctx.getUnitConfig(self.unitId);
+  const rewindTicks = cfg?.params.rewindWindowTicks ?? DEFAULT_REWIND_TICKS;
+  const radius = cfg?.params.rewindRadius ?? DEFAULT_RADIUS;
+  hook.onRewindPulse(self, self.pos, radius, rewindTicks, ctx);
+}
+
 /**
- * B04 流浪时间猫：不主动攻击；每 4 秒（80 ticks）回拨周围 2 秒（40 ticks）时间，
- * 打断敌人复活读条、还原被夺舍单位阵营。
+ * B04 流浪时间猫：不主动攻击；落地立刻脉冲，此后每 3 秒（60 ticks）回拨大范围 2 秒时间，
+ * 直接抹除复活读条（REVIVING）中的敌人、还原被夺舍单位阵营。
  */
 export function createTimeCatBehavior(hook: TimeCatRewindHook): UnitBehavior {
   return {
@@ -27,6 +38,9 @@ export function createTimeCatBehavior(hook: TimeCatRewindHook): UnitBehavior {
     onBeforeAttack() {
       return false;
     },
+    onSpawn(self, ctx) {
+      triggerPulse(self, ctx, hook);
+    },
     onTick(self, ctx) {
       if (self.lifecycle !== 'ALIVE') return;
       const cfg = ctx.getUnitConfig(self.unitId);
@@ -34,9 +48,7 @@ export function createTimeCatBehavior(hook: TimeCatRewindHook): UnitBehavior {
       if (ctx.tick <= self.spawnTick || (ctx.tick - self.spawnTick) % interval !== 0) {
         return;
       }
-      const rewindTicks = cfg?.params.rewindWindowTicks ?? DEFAULT_REWIND_TICKS;
-      const radius = cfg?.params.rewindRadius ?? DEFAULT_RADIUS;
-      hook.onRewindPulse(self, self.pos, radius, rewindTicks, ctx);
+      triggerPulse(self, ctx, hook);
     },
   };
 }

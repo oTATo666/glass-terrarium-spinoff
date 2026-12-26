@@ -97,10 +97,26 @@ describe('A01 红绿灯猎手', () => {
     const event = ctx.dispatchedDamageEvents[0];
     expect(event.sourceEntityId).toBe(hunter.entityId);
     expect(event.targetEntityId).toBe(moving.entityId);
-    expect(event.amount).toBe(240);
+    expect(event.amount).toBe(360);
     expect(event.flags.has('DIRECT')).toBe(true);
     expect(event.flags.has('CRITICAL')).toBe(true);
     expect(event.propagationDepth).toBe(0);
+
+    // 附近敌人受到 65% 暴击溅射（AOE + NON_DIRECT + CRITICAL）
+    const nearbyEnemy = ctx.createUnit({
+      unitId: 'B01',
+      faction: 'ENEMY',
+      pos: { x: 2400, y: 1000 },
+      isMoving: false,
+    });
+    A01_TRAFFIC_HUNTER_BEHAVIOR.onBeforeAttack?.(hunter, moving, ctx);
+    expect(ctx.dispatchedDamageEvents).toHaveLength(3);
+    const splash = ctx.dispatchedDamageEvents[2];
+    expect(splash.targetEntityId).toBe(nearbyEnemy.entityId);
+    expect(splash.amount).toBe(234);
+    expect(splash.flags.has('AOE')).toBe(true);
+    expect(splash.flags.has('NON_DIRECT')).toBe(true);
+    expect(splash.flags.has('CRITICAL')).toBe(true);
 
     const stationary = ctx.createUnit({
       unitId: 'B01',
@@ -114,7 +130,7 @@ describe('A01 红绿灯猎手', () => {
       ctx,
     );
     expect(proceedStationary).toBe(false);
-    expect(ctx.dispatchedDamageEvents).toHaveLength(1);
+    expect(ctx.dispatchedDamageEvents).toHaveLength(3);
   });
 });
 
@@ -136,7 +152,7 @@ describe('A02 镜面行者', () => {
     return { ctx, mirror, attacker };
   }
 
-  it('反弹 80% 直接伤害给攻击者，且派生事件 propagationDepth 必须为 1', () => {
+  it('反弹 135% 直接伤害为真实伤害给攻击者，且派生事件 propagationDepth 必须为 1', () => {
     const { ctx, mirror, attacker } = setup();
     const event = makeDamageEvent({
       sourceEntityId: attacker.entityId,
@@ -150,9 +166,10 @@ describe('A02 镜面行者', () => {
     const reflected = ctx.dispatchedDamageEvents[0];
     expect(reflected.sourceEntityId).toBe(mirror.entityId);
     expect(reflected.targetEntityId).toBe(attacker.entityId);
-    expect(reflected.amount).toBe(240);
+    expect(reflected.amount).toBe(405);
     expect(reflected.propagationDepth).toBe(1);
     expect(reflected.flags.has('REFLECTED')).toBe(true);
+    expect(reflected.flags.has('TRUE_DAMAGE')).toBe(true);
     expect(reflected.flags.has('DIRECT')).toBe(false);
   });
 
@@ -340,13 +357,19 @@ describe('B01 复活甲杂兵', () => {
 });
 
 describe('C02 潮湿水鬼', () => {
-  it('每 20 ticks 在脚下生成 PUDDLE 积水区，自身获得 BUFF_HASTE，区内敌人被 SLOWED + POLLUTED', () => {
+  it('落地立即铺水，每 16 ticks 生成 1500 半径 PUDDLE，任意己方积水区内敌人均被 SLOWED + POLLUTED', () => {
     const ctx = createContext(0);
     const ghost = ctx.createUnit({ unitId: 'C02', faction: 'PLAYER', pos: { x: 4000, y: 8000 } });
-    const enemyIn = ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 4200, y: 8000 } });
+    const enemyIn = ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 5200, y: 8000 } });
     const enemyOut = ctx.createUnit({ unitId: 'A02', faction: 'ENEMY', pos: { x: 8000, y: 1000 } });
     const ally = ctx.createUnit({ unitId: 'A01', faction: 'PLAYER', pos: { x: 4100, y: 8000 } });
 
+    C02_WET_GHOST_BEHAVIOR.onSpawn?.(ghost, ctx);
+    expect(ctx.getZones('PUDDLE')).toHaveLength(1);
+
+    // 即使水鬼离开原点积水区，原积水区内的敌人仍会被污染减速
+    ghost.pos.x = 1200;
+    ctx.setTick(1);
     C02_WET_GHOST_BEHAVIOR.onTick?.(ghost, ctx);
 
     const puddles = ctx.getZones('PUDDLE');
@@ -355,10 +378,9 @@ describe('C02 潮湿水鬼', () => {
     expect(puddles[0].ownerEntityId).toBe(ghost.entityId);
     expect(puddles[0].faction).toBe('PLAYER');
     expect(puddles[0].center).toEqual({ x: 4000, y: 8000 });
-    expect(puddles[0].radius).toBe(600);
-    expect(puddles[0].expiresTick).toBe(100);
+    expect(puddles[0].radius).toBe(1500);
+    expect(puddles[0].expiresTick).toBe(140);
 
-    expect(ctx.hasStatus(ghost, 'BUFF_HASTE')).toBe(true);
     expect(ctx.hasStatus(enemyIn, 'SLOWED')).toBe(true);
     expect(ctx.hasStatus(enemyIn, 'POLLUTED')).toBe(true);
     expect(ctx.hasStatus(enemyOut, 'SLOWED')).toBe(false);
@@ -366,15 +388,11 @@ describe('C02 潮湿水鬼', () => {
     expect(ctx.hasStatus(ally, 'SLOWED')).toBe(false);
     expect(ctx.hasStatus(ally, 'POLLUTED')).toBe(false);
 
-    // 非移动间隔 tick 不生成新积水区
-    ctx.setTick(1);
-    C02_WET_GHOST_BEHAVIOR.onTick?.(ghost, ctx);
-    expect(ctx.getZones('PUDDLE')).toHaveLength(1);
-
-    // 到达下一个移动间隔（20 ticks）再次铺水
-    ctx.setTick(20);
+    // 到达下一个移动间隔（16 ticks）再次铺水，且水鬼位于新积水区获得 BUFF_HASTE
+    ctx.setTick(16);
     C02_WET_GHOST_BEHAVIOR.onTick?.(ghost, ctx);
     expect(ctx.getZones('PUDDLE')).toHaveLength(2);
+    expect(ctx.hasStatus(ghost, 'BUFF_HASTE')).toBe(true);
   });
 
   it('积水区的 POLLUTED 会令 A02 镜面行者反伤失效（克制链）', () => {

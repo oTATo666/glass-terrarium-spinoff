@@ -43,7 +43,7 @@ export const BASE_EMERGENCY_PULSE_DAMAGE = 120;
 /** 战斗中实时部署能量上限 */
 export const DEPLOY_ENERGY_MAX = 100;
 /** 开战初始部署能量 */
-export const DEPLOY_ENERGY_INITIAL = 40;
+export const DEPLOY_ENERGY_INITIAL = 60;
 /** 每逻辑帧回复的部署能量（20Hz 下每秒 +20） */
 export const DEPLOY_ENERGY_REGEN_PER_TICK = 1;
 /** 战斗中刷新卡池的能量消耗 */

@@ -14,7 +14,11 @@ import { BASE_MAX_HP, DEPLOY_ENERGY_INITIAL, DEPLOY_ENERGY_MAX } from '@/types';
 describe('确定性主循环与重放', () => {
   it('同 seed + 同指令序列运行 200 ticks 快照 100% 一致', () => {
     const run = () => {
-      const engine = new BattleEngine({ seed: 777777, platform: createDouyinMockAdapter() });
+      const engine = new BattleEngine({
+        seed: 777777,
+        scenario: 'PVP_STANDARD',
+        platform: createDouyinMockAdapter(),
+      });
       const cards = engine.getRenderSnapshot().hud.draftCards;
       expect(cards.length).toBeGreaterThan(0);
       engine.dispatchCommand({ type: 'SELECT_CARD', cardId: cards[0].cardId, tick: engine.tick });
@@ -68,28 +72,29 @@ describe('8 阶段规则拦截链（RulePipeline）', () => {
     expect(unit.hp).toBe(0);
   });
 
-  it('A05 维度保安禁花活领域破除 D02 无敌与 C03 薛定谔鹅分裂', () => {
-    const engine = new BattleEngine({ seed: 202 });
-    engine.startScenario('PVP_STANDARD');
+  it('A05 维度保安禁花活领域破除 D02 无敌，并在进场时直接抹除大范围内 C03 分身群', () => {
+    const engine = new BattleEngine({ seed: 202, scenario: 'PVP_STANDARD' });
     const ctx = engine.getRuleContext();
-    const [guard] = ctx.spawnUnit({ unitId: 'A05', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
     const [camper] = ctx.spawnUnit({ unitId: 'D02', faction: 'ENEMY', pos: { x: 4500, y: 8000 } });
-    // 将 D02 拉回领域内测试破无敌
-    camper.pos.x = guard.pos.x + 100;
-    camper.pos.y = guard.pos.y + 100;
+    // 将 D02 拉回领域内
+    camper.pos.x = 4600;
+    camper.pos.y = 8100;
+    const [goose1] = ctx.spawnUnit({ unitId: 'C03', faction: 'ENEMY', pos: { x: 4500, y: 8200 } });
+    const [goose2] = ctx.spawnUnit({ unitId: 'C03', faction: 'ENEMY', pos: { x: 5800, y: 8000 } });
     expect(ctx.hasStatus(camper, 'INVINCIBLE')).toBe(true);
+
+    // 维度保安进场：剥除 D02 无敌、瞬间抹除 2600 半径内全部 C03 并弹出反制横幅
+    const [guard] = ctx.spawnUnit({ unitId: 'A05', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
+    expect(ctx.hasStatus(camper, 'INVINCIBLE')).toBe(false);
+    expect(goose1.lifecycle).toBe('ERASED');
+    expect(goose2.lifecycle).toBe('ERASED');
+    const snap = engine.getRenderSnapshot();
+    expect(snap.hud.counterBannerText).toContain('维度封禁');
+    expect(snap.hud.screenShakeTicks).toBeGreaterThan(0);
 
     const dmg = ctx.dispatchDamage(guard.entityId, camper.entityId, 200, ['DIRECT'], 0);
     expect(dmg.cancelled).toBe(false);
     expect(camper.hp).toBe(camper.maxHp - 200);
-
-    // 鹅在敌方禁花活领域内受击不会免疫分裂或暴毙，而是正常扣血
-    const [goose] = ctx.spawnUnit({ unitId: 'C03', faction: 'ENEMY', pos: { x: 4500, y: 8100 } });
-    const beforeCount = ctx.getAliveEntities('ENEMY').filter((e) => e.unitId === 'C03').length;
-    const gooseDmg = ctx.dispatchDamage(guard.entityId, goose.entityId, 100, ['DIRECT'], 0);
-    expect(gooseDmg.cancelled).toBe(false);
-    expect(goose.hp).toBe(goose.maxHp - 100);
-    expect(ctx.getAliveEntities('ENEMY').filter((e) => e.unitId === 'C03').length).toBe(beforeCount);
   });
 
   it('CAUSAL_INVERTED（Stage 3）严格早于 A02 镜面反伤（Stage 5），且双 A02 不死循环', () => {
@@ -112,13 +117,13 @@ describe('8 阶段规则拦截链（RulePipeline）', () => {
     expect(defender.hp).toBe(1300);
     expect(attacker.hp).toBe(attacker.maxHp);
 
-    // 移除倒置后互殴，反伤只发生 1 跳（depth=1 不再反回）
+    // 移除倒置后互殴，反伤只发生 1 跳（depth=1 不再反回，135% 真伤 = 270）
     ctx.removeStatus(attacker.entityId, 'CAUSAL_INVERTED');
     const atkBefore = attacker.hp;
     const defBefore = defender.hp;
     ctx.dispatchDamage(attacker.entityId, defender.entityId, 200, ['DIRECT'], 0);
     expect(defender.hp).toBe(defBefore - 200);
-    expect(attacker.hp).toBe(atkBefore - 160);
+    expect(attacker.hp).toBe(atkBefore - 270);
   });
 });
 
@@ -195,11 +200,17 @@ describe('C04 夺舍权限边界与 EntityPool 10 合 1', () => {
     const ctx = engine.getRuleContext();
 
     const [slime1] = ctx.spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4500, y: 8000 } });
-    const [grunt] = ctx.spawnUnit({ unitId: 'B01', faction: 'ENEMY', pos: { x: 4500, y: 8100 } });
-    ctx.dispatchDamage(grunt.entityId, slime1.entityId, 9999, ['DIRECT'], 0);
+    const [truck] = ctx.spawnUnit({ unitId: 'D01', faction: 'ENEMY', pos: { x: 4500, y: 8100 } });
+    const baseAttack = truck.attack;
+    truck.hp = 500;
+    ctx.dispatchDamage(truck.entityId, slime1.entityId, 9999, ['DIRECT'], 0);
     expect(slime1.lifecycle).toBe('DEAD');
-    expect(grunt.faction).toBe('PLAYER');
-    expect(grunt.possessedCount).toBe(1);
+    expect(truck.faction).toBe('PLAYER');
+    expect(truck.possessedCount).toBe(1);
+    expect(truck.hp).toBe(truck.maxHp);
+    expect(truck.attack).toBe(Math.floor((baseAttack * 13500) / 10000));
+    expect(ctx.hasStatus(truck, 'BUFF_HASTE')).toBe(true);
+    expect(engine.getRenderSnapshot().hud.counterBannerText).toContain('夺舍成功');
 
     // 同族互杀不夺舍
     const [slime2] = ctx.spawnUnit({ unitId: 'C04', faction: 'PLAYER', pos: { x: 4600, y: 8000 } });
@@ -272,13 +283,13 @@ describe('C04 夺舍权限边界与 EntityPool 10 合 1', () => {
     expect(entities).toHaveLength(16);
     expect(mergedEvents).toEqual([10]);
     expect(pool.getStats().pooled).toBe(9);
-    expect(engine.getScenario()).toBe('PVP_STANDARD');
+    expect(engine.getScenario()).toBe('SIEGE_NIGHTMARE');
   });
 });
 
 describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
   it('逃跑卡牌最多躲 2 次且落在安全视口，假广告 60 ticks 自动关闭，血条互换不改真血量', () => {
-    const engine = new BattleEngine({ seed: 707 });
+    const engine = new BattleEngine({ seed: 707, scenario: 'PVP_STANDARD' });
     engine.debugTriggerScam('RUNAWAY_CARD');
     const cardBefore = engine.getRenderSnapshot().hud.draftCards.find((c) => c.dodgeRemaining > 0)!;
     expect(cardBefore).toBeDefined();
@@ -339,13 +350,19 @@ describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
   });
 
   it('废案母巢：E02 破无坐标态 + P2 点爆 3 化身击杀 / 超时满血复活免疫系统', () => {
-    // 场景 A：E02 破无坐标态 + 点爆 3 化身彻底击杀
+    // 场景 A：玩家手动部署 E02 破无坐标态 + 点爆 3 化身彻底击杀
     const engineKill = new BattleEngine({ seed: 909 });
     engineKill.startScenario('BOSS_HIVE');
     const hiveA = engineKill.getActiveBossState()!;
     expect(hiveA.isUncoordinated).toBe(true);
+    expect(engineKill.getRuleContext().getAliveEntities('PLAYER')).toHaveLength(0);
 
-    // 推进 45 ticks 让场上自带 E02 照射破除无坐标态
+    // 部署起始手牌中的 E02 调频雷达照射破除无坐标态
+    const radarCard = engineKill.getRenderSnapshot().hud.draftCards.find((c) => c.unitId === 'E02')!;
+    expect(radarCard).toBeDefined();
+    engineKill.dispatchCommand({ type: 'DEPLOY_CARD', cardId: radarCard.cardId, tick: engineKill.tick });
+
+    // 推进 45 ticks 让 E02 照射破除无坐标态
     for (let i = 0; i < 45; i += 1) engineKill.stepTick();
     expect(hiveA.isUncoordinated).toBe(false);
 
@@ -386,7 +403,7 @@ describe('UI 诈骗防软锁与双 Boss 核心流程', () => {
 
 describe('Phase 1.5：1000 血基地、应急脉冲与战斗中实时派兵', () => {
   it('基地默认初始化为 1000 HP，HudViewModel 完整填充实时能量与脉冲状态', () => {
-    const engine = new BattleEngine({ seed: 1501 });
+    const engine = new BattleEngine({ seed: 1501, scenario: 'PVP_STANDARD' });
     const snap = engine.getRenderSnapshot();
     expect(snap.hud.player.maxHp).toBe(BASE_MAX_HP);
     expect(snap.hud.player.hp).toBe(1000);
@@ -400,7 +417,7 @@ describe('Phase 1.5：1000 血基地、应急脉冲与战斗中实时派兵', ()
   });
 
   it('基地首次跌破半血（<=500）触发单次应急脉冲击退敌军、扣 120 血并发 BASE_PULSE', () => {
-    const engine = new BattleEngine({ seed: 1502 });
+    const engine = new BattleEngine({ seed: 1502, scenario: 'PVP_STANDARD' });
     const firstCard = engine.getRenderSnapshot().hud.draftCards[0];
     engine.dispatchCommand({ type: 'SELECT_CARD', cardId: firstCard.cardId, tick: engine.tick });
     expect(engine.getPhase()).toBe('COMBAT');
@@ -431,10 +448,13 @@ describe('Phase 1.5：1000 血基地、应急脉冲与战斗中实时派兵', ()
   });
 
   it('战斗中能量确定性回复，DEPLOY_CARD 扣费出兵并替换单槽位；能量不足拒绝出兵', () => {
-    const engine = new BattleEngine({ seed: 1503 });
+    const engine = new BattleEngine({ seed: 1503, scenario: 'PVP_STANDARD' });
     const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
     engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
     expect(engine.getPhase()).toBe('COMBAT');
+
+    // 开局我方 0 兵，无静默预刷
+    expect(engine.getRuleContext().getAliveEntities('PLAYER')).toHaveLength(0);
 
     // 先推进 25 ticks 回复能量
     for (let i = 0; i < 25; i += 1) engine.stepTick();
@@ -457,11 +477,12 @@ describe('Phase 1.5：1000 血基地、应急脉冲与战斗中实时派兵', ()
     expect(afterSnap.hud.draftCards.some((c) => c.cardId === cardToDeploy.cardId)).toBe(false);
     expect(afterSnap.hud.draftCards).toHaveLength(beforeSnap.hud.draftCards.length);
     expect(engine.getRuleContext().getAliveEntities('PLAYER').length).toBeGreaterThan(countBefore);
+    expect(afterSnap.visualCues.some((cue) => cue.type === 'PLAYER_DROP')).toBe(true);
   });
 
   it('敌方 AI 在战斗过程中持续动态派兵，且同 seed 下完全确定性一致', () => {
     const simulate = () => {
-      const engine = new BattleEngine({ seed: 1504 });
+      const engine = new BattleEngine({ seed: 1504, scenario: 'PVP_STANDARD' });
       const card = engine.getRenderSnapshot().hud.draftCards[0];
       engine.dispatchCommand({ type: 'SELECT_CARD', cardId: card.cardId, tick: engine.tick });
       const startEnemyEnergy = engine.getRenderSnapshot().hud.enemy.deployEnergy ?? 0;
@@ -482,5 +503,64 @@ describe('Phase 1.5：1000 血基地、应急脉冲与战斗中实时派兵', ()
     expect(a.endEnemyEnergy).toBe(b.endEnemyEnergy);
     // 敌方能量实际消耗过（不会一直满额 100 且零出兵）
     expect(a.endEnemyEnergy).toBeLessThan(DEPLOY_ENERGY_MAX);
+  });
+});
+
+describe('阴间围城（SIEGE_NIGHTMARE）、开局预览与时间猫抹除复活', () => {
+  it('默认进入 SIEGE_NIGHTMARE 来袭警报期，我方 0 兵 60 能量，点击立即开战触发敌方裂隙', () => {
+    const engine = new BattleEngine({ seed: 2026 });
+    expect(engine.getScenario()).toBe('SIEGE_NIGHTMARE');
+    const prepSnap = engine.getRenderSnapshot();
+    expect(prepSnap.hud.phase).toBe('PREP');
+    expect(prepSnap.hud.waveBriefing).not.toBeNull();
+    expect(prepSnap.hud.waveBriefing?.entries.length).toBeGreaterThanOrEqual(4);
+    expect(prepSnap.hud.player.deployEnergy).toBe(60);
+    expect(prepSnap.hud.player.unitCount).toBe(0);
+    expect(prepSnap.hud.draftCards.map((c) => c.unitId)).toEqual(['A05', 'B04', 'C04']);
+
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    const combatSnap = engine.getRenderSnapshot();
+    expect(combatSnap.hud.phase).toBe('COMBAT');
+    expect(combatSnap.hud.player.unitCount).toBe(0);
+    expect(combatSnap.hud.enemy.unitCount).toBeGreaterThan(0);
+    expect(combatSnap.visualCues.some((cue) => cue.type === 'ENEMY_RIFT')).toBe(true);
+
+    // 手动空投 1 张牌触发 PLAYER_DROP
+    const card = combatSnap.hud.draftCards[0];
+    engine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: engine.tick });
+    const afterDeploy = engine.getRenderSnapshot();
+    expect(afterDeploy.hud.player.unitCount).toBeGreaterThan(0);
+    expect(afterDeploy.visualCues.some((cue) => cue.type === 'PLAYER_DROP')).toBe(true);
+  });
+
+  it('B04 流浪时间猫落地即脉冲，直接抹除处于 REVIVING 读条中的敌方复活甲并弹出横幅', () => {
+    const engine = new BattleEngine({ seed: 2027, scenario: 'PVP_STANDARD' });
+    const ctx = engine.getRuleContext();
+    const [grunt] = ctx.spawnUnit({ unitId: 'B01', faction: 'ENEMY', pos: { x: 4500, y: 8000 } });
+    // 打死一次使其进入 REVIVING 读条
+    ctx.dispatchDamage(null, grunt.entityId, 9999, ['DIRECT'], 0);
+    expect(grunt.lifecycle).toBe('REVIVING');
+
+    ctx.spawnUnit({ unitId: 'B04', faction: 'PLAYER', pos: { x: 4700, y: 8000 } });
+    expect(grunt.lifecycle).toBe('ERASED');
+    const snap = engine.getRenderSnapshot();
+    expect(snap.hud.counterBannerText).toContain('时间回拨');
+    expect(snap.hud.screenShakeTicks).toBeGreaterThan(0);
+  });
+
+  it('SIEGE_NIGHTMARE 同 seed + 同指令重放 240 ticks 100% 确定性一致', () => {
+    const run = () => {
+      const engine = new BattleEngine({ seed: 3030 });
+      engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+      const firstCard = engine.getRenderSnapshot().hud.draftCards[0];
+      engine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: firstCard.cardId, tick: engine.tick });
+      for (let i = 0; i < 240; i += 1) engine.stepTick();
+      return engine.getRenderSnapshot();
+    };
+    const a = run();
+    const b = run();
+    expect(a.hud).toEqual(b.hud);
+    expect(a.entities).toEqual(b.entities);
+    expect(a.zones).toEqual(b.zones);
   });
 });

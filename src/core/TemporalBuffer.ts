@@ -102,6 +102,7 @@ export interface RewindReport {
   readonly hijackedCount: number;
   readonly debtSettledTotal: number;
   readonly factionRestoredCount: number;
+  readonly erasedRevivingCount: number;
 }
 
 /**
@@ -184,6 +185,7 @@ export class TemporalBuffer {
     let hijackedCount = 0;
     let debtSettledTotal = 0;
     let factionRestoredCount = 0;
+    let erasedRevivingCount = 0;
 
     for (const entity of targets) {
       // ERASED 与处于回溯免疫窗的实体一律跳过
@@ -197,7 +199,24 @@ export class TemporalBuffer {
       const wasReviving = entity.lifecycle === 'REVIVING';
       const anchor = getSoulAnchor(entity.entityId);
 
-      // 1) 回滚可变状态
+      // 1) 若目标处于 REVIVING 读条中，直接执行存在抹除（专治复活甲人海）
+      if (wasReviving) {
+        entity.reviveCompleteTick = null;
+        if (ctx.eraseEntity(entity.entityId, '时间回拨·抹除复活')) {
+          erasedRevivingCount += 1;
+        }
+        rewoundCount += 1;
+        ctx.emitVisualCue({
+          type: 'REWIND_RIPPLE',
+          pos: { x: entity.pos.x, y: entity.pos.y },
+          entityId: entity.entityId,
+          text: '抹除复活！',
+          durationTicks: 24,
+        });
+        continue;
+      }
+
+      // 2) 回滚可变状态
       if (snap) {
         if (anchor) {
           // 灵魂锚点先劫持落点至处刑格
@@ -230,26 +249,11 @@ export class TemporalBuffer {
           entity.hp = Math.max(1, Math.min(entity.maxHp, snap.hp));
         }
 
-        // 打断复活读条并推迟下次攻击
-        if (wasReviving) {
-          entity.reviveCompleteTick = null;
-          entity.lifecycle = 'DEAD';
-          entity.hp = 0;
-        } else {
-          entity.nextAttackTick = Math.max(currentTick + 4, snap.nextAttackTick + rewindTicks);
-        }
-      } else {
-        // 无历史快照时：打断复活读条或按锚点劫持当前位置
-        if (wasReviving) {
-          entity.reviveCompleteTick = null;
-          entity.lifecycle = 'DEAD';
-          entity.hp = 0;
-        }
-        if (anchor) {
-          entity.pos.x = anchor.executionPos.x;
-          entity.pos.y = anchor.executionPos.y;
-          hijackedCount += 1;
-        }
+        entity.nextAttackTick = Math.max(currentTick + 4, snap.nextAttackTick + rewindTicks);
+      } else if (anchor) {
+        entity.pos.x = anchor.executionPos.x;
+        entity.pos.y = anchor.executionPos.y;
+        hijackedCount += 1;
       }
 
       rewoundCount += 1;
@@ -261,7 +265,7 @@ export class TemporalBuffer {
         durationTicks: 20,
       });
 
-      // 2) 若带 CAUSAL_DEBT 或显式要求“连本带利回溯”，结算生前 3 秒承伤
+      // 3) 若带 CAUSAL_DEBT 或显式要求“连本带利回溯”，结算生前 3 秒承伤
       const hasDebtStatus = ctx.hasStatus(entity, 'CAUSAL_DEBT');
       if (entity.lifecycle === 'ALIVE' && (settleDebtOnRewind || hasDebtStatus)) {
         const recent = debtLedger.getRecentDamage(entity.entityId, currentTick, REWIND_WINDOW_TICKS);
@@ -282,6 +286,7 @@ export class TemporalBuffer {
       hijackedCount,
       debtSettledTotal,
       factionRestoredCount,
+      erasedRevivingCount,
     };
   }
 }

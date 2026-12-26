@@ -103,7 +103,10 @@ export type VisualCueType =
   | 'POSSESSION_SWAP'
   | 'COSMIC_PENALTY'
   | 'BOSS_CHAPTER_BANNER'
-  | 'BASE_PULSE';
+  | 'BASE_PULSE'
+  | 'PLAYER_DROP'
+  | 'ENEMY_RIFT'
+  | 'COUNTER_BANNER';
 
 /** 供渲染层消费的轻量表现提示事件 */
 export interface VisualCueEvent {

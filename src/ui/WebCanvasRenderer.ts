@@ -243,6 +243,15 @@ export class WebCanvasRenderer implements IRendererBridge {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
+    // 确定性像素微震屏（基于逻辑 tick，严禁原生随机/时间）
+    const shakeTicks = snapshot.hud.screenShakeTicks ?? 0;
+    const shakeX = shakeTicks > 0 ? ((snapshot.tick % 2 === 0 ? 1 : -1) * Math.min(6, shakeTicks)) : 0;
+    const shakeY = shakeTicks > 0 ? ((snapshot.tick % 3 === 0 ? -1 : 1) * Math.min(5, shakeTicks)) : 0;
+    ctx.save();
+    if (shakeX !== 0 || shakeY !== 0) {
+      ctx.translate(shakeX, shakeY);
+    }
+
     // 1) 暗调蓝紫玻璃温室背景
     const bgGrad = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
     bgGrad.addColorStop(0, C.bgOuter);
@@ -322,10 +331,45 @@ export class WebCanvasRenderer implements IRendererBridge {
       this.drawEntity(entity, snapshot.tick);
     }
 
-    // 5) 绘制冲击波与轻量飘字提示
+    // 5) 绘制冲击波、空投/裂隙特效与轻量飘字提示
     for (const cue of snapshot.visualCues) {
       this.drawVisualCue(cue, snapshot.tick);
     }
+
+    // 6) 中央概念反制大字播报横幅
+    if (snapshot.hud.counterBannerText) {
+      this.drawCounterBanner(snapshot.hud.counterBannerText, snapshot.tick);
+    }
+
+    ctx.restore();
+  }
+
+  private drawCounterBanner(text: string, tick: number): void {
+    const ctx = this.ctx;
+    const cy = 620;
+    const w = STAGE_WIDTH - 48;
+    const h = 76;
+    const x = 24;
+    const jitter = tick % 4 < 2 ? -2 : 2;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 6, 15, 0.92)';
+    ctx.fillRect(x, cy - h / 2, w, h);
+    ctx.strokeStyle = C.crimson;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(x + jitter, cy - h / 2 - 2, w, h);
+    ctx.strokeStyle = C.cyan;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - jitter, cy - h / 2 + 2, w, h);
+
+    ctx.font = `bold 26px ${PIXEL_FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = C.crimson;
+    ctx.fillText(text, STAGE_WIDTH / 2 + 2, cy + 2);
+    ctx.fillStyle = C.gold;
+    ctx.fillText(text, STAGE_WIDTH / 2, cy);
+    ctx.restore();
   }
 
   private drawHangingDolls(tick: number): void {
@@ -537,7 +581,49 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.restore();
     }
 
-    if (!cue.text) return;
+    // 我方空投青色光柱 + 落地波纹
+    if (cue.type === 'PLAYER_DROP') {
+      const alpha = Math.max(0, 1 - progress);
+      const beamW = Math.max(8, (1 - progress) * 56);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = 'rgba(98, 230, 216, 0.36)';
+      ctx.fillRect(cx - beamW / 2, Math.max(200, cy - 420), beamW, 420);
+      ctx.strokeStyle = C.cyan;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy + 12, 22 + progress * 74, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = `bold 14px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = C.cyan;
+      ctx.fillText('空投部署', cx, cy - 36 - age);
+      ctx.restore();
+    }
+
+    // 敌方绯红裂隙传送特效
+    if (cue.type === 'ENEMY_RIFT') {
+      const alpha = Math.max(0, 1 - progress);
+      const h = 110 * (1 - progress * 0.45);
+      const w = 18 + Math.sin(progress * Math.PI) * 34;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#240519';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, w, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = C.crimson;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = C.purple;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 20 + progress * 64, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (cue.type === 'COUNTER_BANNER' || !cue.text) return;
     const alpha = Math.max(0, Math.min(1, 1 - progress * 0.85));
     const ty = cy - age * 1.4;
 

@@ -83,6 +83,24 @@ export type UIScamEvent =
       readonly text: string;
     });
 
+/** 波次预览单条目 */
+export interface WavePreviewEntry {
+  readonly unitId: UnitId;
+  readonly spriteId: string;
+  readonly name: string;
+  readonly count: number;
+  readonly isBoss?: boolean;
+}
+
+/** 备战/来袭警报面板视图数据 */
+export interface WaveBriefingView {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly counterHint: string;
+  readonly entries: readonly WavePreviewEntry[];
+  readonly countdownSec: number;
+}
+
 /** UI / 网络层进入核心引擎的唯一合法指令联合 */
 export type PlayerCommand =
   | { readonly type: 'SELECT_CARD'; readonly cardId: string; readonly tick: number }
@@ -94,7 +112,9 @@ export type PlayerCommand =
   | { readonly type: 'DISMISS_FAKE_AD'; readonly scamId: string; readonly tick: number }
   | { readonly type: 'SEND_QUICK_PHRASE'; readonly phraseId: string; readonly tick: number }
   | { readonly type: 'TOSS_SOUL_ANCHOR'; readonly anchorId: number; readonly tick: number }
-  | { readonly type: 'START_NEXT_ROUND'; readonly tick: number };
+  | { readonly type: 'START_NEXT_ROUND'; readonly tick: number }
+  | { readonly type: 'START_COMBAT_NOW'; readonly tick: number }
+  | { readonly type: 'SWITCH_SCENARIO'; readonly scenario: string; readonly tick: number };
 
 /** HUD 单侧展示数据 */
 export interface HudSideView {
@@ -133,6 +153,10 @@ export interface HudViewModel {
   readonly refreshEnergyCost?: number;
   readonly systemSlotEvaluations?: readonly SystemSlotEvaluation[];
   readonly bossMechanicHint?: string | null;
+  readonly activeScenarioId?: string;
+  readonly waveBriefing?: WaveBriefingView | null;
+  readonly counterBannerText?: string | null;
+  readonly screenShakeTicks?: number;
 }
 
 /** 回合/整局结算展示数据 */
