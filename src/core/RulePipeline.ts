@@ -2,6 +2,7 @@ import type {
   BossContract,
   BossRuntimeState,
   DamageEvent,
+  DamageFlag,
   EntityId,
   Faction,
   RuleContext,
@@ -23,6 +24,20 @@ export interface PipelineHelpers {
   readonly debtLedger: CausalDebtLedger;
   readonly onUnitDied: (victim: UnitRuntimeState, killer: UnitRuntimeState | null) => void;
   readonly onUnitErased: (victim: UnitRuntimeState, reason: string) => void;
+  readonly onInstantRevive?: (entity: UnitRuntimeState) => void;
+  readonly onDirectDamageResolved?: (
+    victim: UnitRuntimeState,
+    actualDamage: number,
+    flags: ReadonlySet<DamageFlag>,
+    ctx: RuleContext,
+  ) => void;
+  readonly onCriticalDamage?: (
+    source: UnitRuntimeState | null,
+    victim: UnitRuntimeState,
+    ctx: RuleContext,
+  ) => void;
+  readonly isGuaranteedProcActive?: () => boolean;
+  readonly isNumericCrushActive?: (target: UnitRuntimeState) => boolean;
 }
 
 export type ControlActionKind = 'TIME_REWIND' | 'POSSESSION' | 'SNIPER' | 'INTEL_PROBE' | 'CAUSAL_BIND';
@@ -51,6 +66,20 @@ export class RulePipeline {
     bossInfo: { contract: BossContract; state: BossRuntimeState } | null,
   ): boolean {
     if (target.lifecycle === 'ERASED') return false;
+
+    if (
+      bossInfo?.state.numericCrushActive &&
+      (action === 'TIME_REWIND' || action === 'POSSESSION' || action === 'CAUSAL_BIND')
+    ) {
+      ctx.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: target.pos.x, y: target.pos.y },
+        entityId: target.entityId,
+        text: '[机制已被绝对数值碾碎]',
+        durationTicks: 22,
+      });
+      return false;
+    }
 
     if (ctx.hasStatus(target, 'UNCOORDINATED')) {
       ctx.emitVisualCue({
@@ -138,19 +167,29 @@ export class RulePipeline {
     // -------------------------------------------------------------------------
     const source = event.sourceEntityId !== null ? ctx.getEntity(event.sourceEntityId) : null;
     if (source && ctx.hasStatus(source, 'CAUSAL_INVERTED') && event.amount > 0) {
-      const healAmount = event.amount;
-      ctx.healEntity(target.entityId, healAmount, source.entityId);
-      event.convertedToHeal = true;
-      event.cancelled = true;
-      event.cancelReason = 'CONVERTED_TO_HEAL';
-      ctx.emitVisualCue({
-        type: 'TEXT_POP',
-        pos: { x: target.pos.x, y: target.pos.y },
-        entityId: target.entityId,
-        text: `因果倒置 +${healAmount}`,
-        durationTicks: 18,
-      });
-      return event;
+      if (helpers.isNumericCrushActive?.(target)) {
+        ctx.emitVisualCue({
+          type: 'TEXT_POP',
+          pos: { x: target.pos.x, y: target.pos.y },
+          entityId: target.entityId,
+          text: '[机制已被绝对数值碾碎]',
+          durationTicks: 22,
+        });
+      } else {
+        const healAmount = event.amount;
+        ctx.healEntity(target.entityId, healAmount, source.entityId);
+        event.convertedToHeal = true;
+        event.cancelled = true;
+        event.cancelReason = 'CONVERTED_TO_HEAL';
+        ctx.emitVisualCue({
+          type: 'TEXT_POP',
+          pos: { x: target.pos.x, y: target.pos.y },
+          entityId: target.entityId,
+          text: `因果倒置 +${healAmount}`,
+          durationTicks: 18,
+        });
+        return event;
+      }
     }
     this.runHooksAt(RulePriority.CAUSAL_INVERSION, event, ctx);
     if (event.cancelled || event.convertedToHeal) return event;
@@ -246,6 +285,10 @@ export class RulePipeline {
     if (actualDamage > 0) {
       helpers.debtLedger.recordDamage(target.entityId, ctx.tick, actualDamage);
       helpers.recordDamageDealt(event.sourceEntityId, actualDamage);
+      helpers.onDirectDamageResolved?.(target, actualDamage, event.flags, ctx);
+      if (event.flags.has('CRITICAL')) {
+        helpers.onCriticalDamage?.(source, target, ctx);
+      }
       ctx.emitVisualCue({
         type: 'HIT_FLASH',
         pos: { x: target.pos.x, y: target.pos.y },
@@ -278,15 +321,27 @@ export class RulePipeline {
         helpers.isReadOnlyBlocked(target);
 
       if (!reviveBlocked && behavior?.onBeforeDeath) {
+        const prevReviveCount = target.reviveCount;
         const prevented = behavior.onBeforeDeath(target, source, ctx);
         if (prevented) {
-          ctx.emitVisualCue({
-            type: 'TEXT_POP',
-            pos: { x: target.pos.x, y: target.pos.y },
-            entityId: target.entityId,
-            text: '复活读条中…',
-            durationTicks: 30,
-          });
+          if (target.lifecycle === 'ALIVE' && target.reviveCount > prevReviveCount) {
+            ctx.emitVisualCue({
+              type: 'TEXT_POP',
+              pos: { x: target.pos.x, y: target.pos.y },
+              entityId: target.entityId,
+              text: '读档复活！',
+              durationTicks: 24,
+            });
+            helpers.onInstantRevive?.(target);
+          } else {
+            ctx.emitVisualCue({
+              type: 'TEXT_POP',
+              pos: { x: target.pos.x, y: target.pos.y },
+              entityId: target.entityId,
+              text: '复活读条中…',
+              durationTicks: 30,
+            });
+          }
           return event;
         }
       }

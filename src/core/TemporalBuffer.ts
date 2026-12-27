@@ -159,6 +159,14 @@ export class TemporalBuffer {
     return best;
   }
 
+  /** 查询指定实体在目标 tick 附近帧的历史坐标（供 B05 平行宇宙投影使用） */
+  getEntityPosNearTick(entityId: EntityId, targetTick: number): Vec2Int | null {
+    const frame = this.getFrameNearTick(targetTick);
+    const snap = frame?.entities.get(entityId);
+    if (!snap) return null;
+    return { x: snap.pos.x, y: snap.pos.y };
+  }
+
   clear(): void {
     this.ring.fill(null);
     this.head = 0;

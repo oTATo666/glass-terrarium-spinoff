@@ -12,7 +12,7 @@ import type {
   Vec2Int,
 } from './common';
 import type { CardOption, ProsperityState, VisualCueEvent, ZoneState } from './rule';
-import type { BossStageState } from './boss';
+import type { BossStageState, ParadoxRoomState, PowerPylonState } from './boss';
 import type { SystemSlotEvaluation } from './system';
 
 export type UIScamType =
@@ -261,6 +261,8 @@ export interface RenderSnapshot {
   readonly visualCues: readonly VisualCueEvent[];
   readonly hud: HudViewModel;
   readonly settlement: RoundSettlementView | null;
+  readonly paradoxRooms?: readonly ParadoxRoomState[];
+  readonly powerPylons?: readonly PowerPylonState[];
 }
 
 /** 渲染桥接契约（Web Canvas 与未来 Cocos Creator 3.x 共用） */

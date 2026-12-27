@@ -812,8 +812,12 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
     const draftCard = engine.getRenderSnapshot().hud.draftCards[0];
     engine.dispatchCommand({ type: 'SELECT_CARD', cardId: draftCard.cardId, tick: engine.tick });
 
-    // 正常合法坐标
-    const card1 = engine.getRenderSnapshot().hud.draftCards[0];
+    // 正常合法坐标（跳过 D02/D03/E03 等落地强制瞬移单位，确保断言针对空投坐标本身）
+    const card1 =
+      engine
+        .getRenderSnapshot()
+        .hud.draftCards.find((c) => c.unitId && !['D02', 'D03', 'E03'].includes(c.unitId)) ??
+      engine.getRenderSnapshot().hud.draftCards[0];
     engine.dispatchCommand({
       type: 'DEPLOY_CARD',
       cardId: card1.cardId,
@@ -827,9 +831,13 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
     expect(Math.abs(u1.pos.x - 2200)).toBeLessThanOrEqual(600);
     expect(Math.abs(u1.pos.y - 7200)).toBeLessThanOrEqual(600);
 
-    // 补满能量后测试越界钳制
+    // 补满能量后测试越界钳制（跳过 D02/D03/E03 等落地强制瞬移单位）
     for (let i = 0; i < 200; i += 1) engine.stepTick();
-    const card2 = engine.getRenderSnapshot().hud.draftCards[0];
+    const card2 =
+      engine
+        .getRenderSnapshot()
+        .hud.draftCards.find((c) => c.unitId && !['D02', 'D03', 'E03'].includes(c.unitId)) ??
+      engine.getRenderSnapshot().hud.draftCards[0];
     const beforeIds = new Set(
       engine.getRuleContext().getAliveEntities('PLAYER').map((e) => e.entityId),
     );

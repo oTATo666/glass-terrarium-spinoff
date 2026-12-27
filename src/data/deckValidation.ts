@@ -1,12 +1,7 @@
-import type { UnitConfig, UnitId } from '@/types';
+import type { DeckValidationResult, UnitConfig, UnitId } from '@/types';
 import { MAX_DECK_SIZE, MIN_DECK_SIZE } from '@/types';
 
-/** 卡组校验结果（供备战界面与核心开局校验共用） */
-export interface DeckValidationResult {
-  readonly valid: boolean;
-  readonly reason: string | null;
-  readonly count: number;
-}
+export type { DeckValidationResult };
 
 /**
  * 校验出战卡组（纯函数，无副作用）：

@@ -2,7 +2,10 @@ import type {
   DomeWeakpointView,
   EntityRenderItem,
   IRendererBridge,
+  ParadoxRoomRule,
+  ParadoxRoomState,
   PlayerCommand,
+  PowerPylonState,
   RenderSnapshot,
   UiAnchorSlot,
   VisualCueEvent,
@@ -81,10 +84,37 @@ const ZONE_STYLES: Readonly<
 };
 
 const PREVIEW_RADIUS_MAP: Readonly<Record<string, number>> = {
+  A04: 1800,
   A05: 2600,
   B04: 2600,
+  B06: 900,
   C02: 1200,
+  C05: 1400,
+  D03: 520,
   A01: 1800,
+  E01: 1500,
+  E03: 1500,
+  E06: 1800,
+};
+
+const PARADOX_ROOM_STYLES: Readonly<
+  Record<ParadoxRoomRule, { fill: string; stroke: string; label: string }>
+> = {
+  MOVE_INSTANT_KILL: {
+    fill: 'rgba(255, 46, 85, 0.08)',
+    stroke: 'rgba(255, 46, 85, 0.55)',
+    label: '⚠ 移动即死',
+  },
+  STILL_INSTANT_KILL: {
+    fill: 'rgba(255, 209, 102, 0.08)',
+    stroke: 'rgba(255, 209, 102, 0.55)',
+    label: '⚠ 静止即死',
+  },
+  HEAL_TO_TRUE_DMG: {
+    fill: 'rgba(167, 139, 250, 0.09)',
+    stroke: 'rgba(167, 139, 250, 0.55)',
+    label: '⚠ 回血变真伤',
+  },
 };
 
 const MOTE_SEEDS: readonly { x: number; y: number; r: number; speed: number; phase: number }[] =
@@ -321,9 +351,17 @@ export class WebCanvasRenderer implements IRendererBridge {
     // 1) 深邃午夜靛紫温室背景（含下移清晰可见的穹顶剪影）
     this.drawGreenhouseBackdrop(snapshot);
 
-    // 2) 战场功能性地面区域
+    // 2) 嵌套悖论箱矛盾子房间 & 战场功能性地面区域
+    if (snapshot.paradoxRooms && snapshot.paradoxRooms.length > 0) {
+      this.drawParadoxRooms(snapshot.paradoxRooms, snapshot.tick);
+    }
     for (const zone of snapshot.zones) {
       this.drawZone(zone, snapshot.tick);
+    }
+
+    // 2b) 绝对数值体供能桩连线
+    if (snapshot.powerPylons && snapshot.powerPylons.length > 0) {
+      this.drawPowerPylons(snapshot.powerPylons, snapshot.entities, snapshot.tick);
     }
 
     // 3) 拖拽空投实时落点光圈 + 兵种作用半径预览
@@ -630,6 +668,89 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.fillText('点击震碎', 1, 44);
     ctx.fillStyle = C.gold;
     ctx.fillText('点击震碎', 0, 43);
+    ctx.restore();
+  }
+
+  private drawParadoxRooms(rooms: readonly ParadoxRoomState[], tick: number): void {
+    const ctx = this.ctx;
+    ctx.save();
+    for (const room of rooms) {
+      const style = PARADOX_ROOM_STYLES[room.rule];
+      const yTop = room.yMin / COORD_SCALE;
+      const yBottom = room.yMax / COORD_SCALE;
+      const h = Math.max(0, yBottom - yTop);
+
+      ctx.fillStyle = room.dividerErased ? 'rgba(98, 230, 216, 0.06)' : style.fill;
+      ctx.fillRect(16, yTop, STAGE_WIDTH - 32, h);
+
+      // 隔断线
+      if (room.roomIndex > 0) {
+        ctx.strokeStyle = room.dividerErased ? 'rgba(20, 14, 34, 0.92)' : style.stroke;
+        ctx.lineWidth = room.dividerErased ? 10 : 4;
+        ctx.setLineDash(room.dividerErased ? [22, 18] : [14, 10]);
+        ctx.lineDashOffset = room.dividerErased ? 0 : -tick * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(18, yTop);
+        ctx.lineTo(STAGE_WIDTH - 18, yTop);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 左侧清晰规则徽章
+      ctx.fillStyle = 'rgba(11, 10, 24, 0.85)';
+      ctx.fillRect(24, yTop + 10, 148, 28);
+      ctx.strokeStyle = room.dividerErased ? C.cyan : style.stroke;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(24, yTop + 10, 148, 28);
+      ctx.font = `bold 15px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = room.dividerErased ? C.cyan : style.stroke;
+      ctx.fillText(room.dividerErased ? '墨水抹除·对冲' : style.label, 34, yTop + 24);
+    }
+    ctx.restore();
+  }
+
+  private drawPowerPylons(
+    pylons: readonly PowerPylonState[],
+    entities: readonly EntityRenderItem[],
+    tick: number,
+  ): void {
+    const boss = entities.find((e) => e.unitId === 'BOSS_ABSOLUTE_NUM');
+    if (!boss) return;
+    const bx = boss.pos.x / COORD_SCALE;
+    const by = boss.pos.y / COORD_SCALE;
+    const ctx = this.ctx;
+
+    ctx.save();
+    for (const pylon of pylons) {
+      if (!pylon.revealed || pylon.destroyed || pylon.slot !== 'BATTLEFIELD_REAR') continue;
+      const entity = entities.find((e) => e.entityId === pylon.pylonEntityId);
+      if (!entity) continue;
+      const px = entity.pos.x / COORD_SCALE;
+      const py = entity.pos.y / COORD_SCALE;
+
+      ctx.strokeStyle = `rgba(255, 209, 102, ${(0.55 + Math.sin(tick * 0.25) * 0.2).toFixed(2)})`;
+      ctx.lineWidth = 5;
+      ctx.setLineDash([12, 8]);
+      ctx.lineDashOffset = -tick * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(px, py, 32 + Math.sin(tick * 0.2) * 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.font = `bold 13px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = C.gold;
+      ctx.fillText(`供能桩 ${pylon.hp}`, px, py - 40);
+    }
     ctx.restore();
   }
 

@@ -27,7 +27,10 @@ import type {
   SpawnRequest,
   StatusEffectState,
   StatusEffectType,
+  SystemEffectContext,
   SystemId,
+  SystemRuntimeState,
+  SystemSlotEvaluation,
   UIScamEvent,
   UnitBehavior,
   UnitConfig,
@@ -69,28 +72,53 @@ import {
   TICK_RATE,
 } from '@/types';
 import {
+  COLLECTIBLE_UNITS,
   DEATH_EXHIBITS,
   PHASE1_UNITS,
+  SYSTEM_BEHAVIOR_MAP,
   SYSTEM_CONFIGS,
   UNIT_CONFIG_MAP,
   createInitialProsperityState,
   generateDraftOptions,
   updateProsperity,
 } from '@/data';
-import { createBossHiveContract, createBossLandladyContract } from './bosses';
+import {
+  createBossAbsoluteNumController,
+  createBossHiveContract,
+  createBossLandladyContract,
+  createBossParadoxBoxController,
+  createBossPseudoGodContract,
+  type AbsoluteNumController,
+  type ParadoxBoxController,
+} from './bosses';
 import { EntityPool, mergeOverflowUnits, type EntityPoolStats } from './EntityPool';
 import { RulePipeline } from './RulePipeline';
 import { createSeededRng } from './SeededRng';
+import { evaluateSystemSlots, getActiveSystemCount } from './SystemSlotEvaluator';
 import { CausalDebtLedger, TemporalBuffer } from './TemporalBuffer';
 import { UIScamController } from './UIScamController';
-import { createAllUnitBehaviorMap } from './units';
+import {
+  createAllUnitBehaviorMap,
+  notifyShatteredChimes,
+  triggerTwistedNurseConversion,
+} from './units';
 
 export type PlayScenarioId =
   | 'SIEGE_NIGHTMARE'
   | 'PVP_STANDARD'
   | 'BOSS_LANDLADY'
   | 'BOSS_HIVE'
+  | 'BOSS_PSEUDO_GOD'
+  | 'BOSS_PARADOX_BOX'
+  | 'BOSS_ABSOLUTE_NUM'
   | 'GOOSE_STRESS';
+
+export interface ActionLogStats {
+  readonly refreshCount: number;
+  readonly speedToggleCount: number;
+  readonly scamHijackCount: number;
+  readonly redactionUseCount: number;
+}
 
 export interface BattleEngineOptions {
   readonly seed?: number;
@@ -349,19 +377,7 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
   },
 ];
 
-const DEFAULT_DECK: readonly UnitId[] = [
-  'A01',
-  'A02',
-  'A05',
-  'B01',
-  'B04',
-  'C02',
-  'C03',
-  'C04',
-  'D01',
-  'D02',
-  'E02',
-];
+const DEFAULT_DECK: readonly UnitId[] = COLLECTIBLE_UNITS.map((unit) => unit.id);
 
 const DRAFT_DURATION_TICKS = 12 * TICK_RATE; // 12s
 const MAX_COMBAT_TICKS = 90 * TICK_RATE; // 90s 超时判胜负防卡局
@@ -432,6 +448,8 @@ export class BattleEngine {
   private readonly unitConfigs: ReadonlyMap<UnitId, UnitConfig> = UNIT_CONFIG_MAP;
   private readonly behaviors: ReadonlyMap<UnitId, UnitBehavior>;
   private readonly bossContracts = new Map<BossId, BossContract>();
+  private readonly paradoxBoxController: ParadoxBoxController;
+  private readonly absoluteNumController: AbsoluteNumController;
 
   private currentTick = 0;
   private round = 1;
@@ -475,6 +493,14 @@ export class BattleEngine {
   private enemyProsperity: ProsperityState = createInitialProsperityState();
 
   private ownedSystemIds: SystemId[] = [];
+  private enemyOwnedSystemIds: SystemId[] = [];
+  private readonly systemStates = new Map<SystemId, SystemRuntimeState>();
+  private playerBoostedUnitIdThisRound: UnitId | null = null;
+  private sleptUnitIdsThisRound = new Set<UnitId>();
+  private pendingSleepUnitIdsNextRound = new Set<UnitId>();
+  private enemyNextRoundDamageBonusBps = 0;
+  private currentS06Alignment: 'GOOD_HEAL' | 'EVIL_EXPLODE' = 'GOOD_HEAL';
+  private playerStolenBuffNextSpawn: StatusEffectType | null = null;
   private systemLockUntilRound = 0;
   private bannedUnitIds: UnitId[] = [];
   private hangedMvpUnitId: UnitId | null = null;
@@ -490,6 +516,14 @@ export class BattleEngine {
   private counterBannerText: string | null = null;
   private counterBannerUntilTick = 0;
   private counterBannerPriorityUntilTick = 0;
+  private lastNormalBannerTick = -999;
+  private inChimeNotify = false;
+  private actionRefreshCount = 0;
+  private actionSpeedToggleCount = 0;
+  private actionScamHijackCount = 0;
+  private actionRedactionUseCount = 0;
+  private openingUnitPickCounts = new Map<UnitId, number>();
+  private recentDeathCauses: string[] = [];
   private bossChapterBannerUntilTick = 0;
   private screenShakeUntilTick = 0;
   private playerOverheatStacks = 0;
@@ -585,23 +619,98 @@ export class BattleEngine {
       },
       radar: {
         scanUncoordinatedBosses: (_source, progressBps, ctx) => {
-          if (!this.activeBoss || !this.activeBoss.state.isUncoordinated) return;
-          const bossEntity = this.getEntity(this.activeBoss.state.entityId);
+          if (!this.activeBoss) return;
+          const bossState = this.activeBoss.state;
+          const bossEntity = this.getEntity(bossState.entityId);
           if (!bossEntity || bossEntity.lifecycle !== 'ALIVE') return;
-          this.activeBoss.state.coordinateProgressBps = Math.min(
-            BPS_BASE,
-            this.activeBoss.state.coordinateProgressBps + progressBps,
-          );
-          if (this.activeBoss.state.coordinateProgressBps >= BPS_BASE) {
-            this.activeBoss.state.isUncoordinated = false;
-            ctx.removeStatus(bossEntity.entityId, 'UNCOORDINATED');
+          if (bossState.isUncoordinated || bossState.numericCrushActive) {
+            bossState.coordinateProgressBps = Math.min(
+              BPS_BASE,
+              bossState.coordinateProgressBps + progressBps,
+            );
+            if (bossState.bossId === 'BOSS_ABSOLUTE_NUM') {
+              this.absoluteNumController.onRadarScanProgress(
+                bossState,
+                bossState.coordinateProgressBps,
+                ctx,
+              );
+            }
+            if (bossState.isUncoordinated && bossState.coordinateProgressBps >= BPS_BASE) {
+              bossState.isUncoordinated = false;
+              ctx.removeStatus(bossEntity.entityId, 'UNCOORDINATED');
+              ctx.emitVisualCue({
+                type: 'TEXT_POP',
+                pos: { x: bossEntity.pos.x, y: bossEntity.pos.y },
+                entityId: bossEntity.entityId,
+                text: '坐标已锁定！',
+                durationTicks: 40,
+              });
+            }
+          }
+        },
+      },
+      goose: {
+        getGuaranteedProcBossEntityId: () => {
+          if (
+            this.activeBoss &&
+            this.activeBoss.state.stageState === 'ENGAGED' &&
+            this.activeBoss.state.guaranteedProcActive
+          ) {
+            return this.activeBoss.state.entityId;
+          }
+          return null;
+        },
+      },
+      parallelEcho: {
+        getHistoricalPos: (entityId, targetTick) =>
+          this.temporalBuffer.getEntityPosNearTick(entityId, targetTick),
+      },
+      savePoint: {
+        reviveDeadAllies: (faction, pos, maxCount, ctx) => {
+          let revived = 0;
+          for (const dead of this.entities) {
+            if (revived >= maxCount) break;
+            if (dead.faction !== faction) continue;
+            if (dead.lifecycle !== 'DEAD') continue;
+            if (dead.tier === 'BOSS' || dead.tier === 'STRUCTURE' || dead.tier === 'AVATAR') continue;
+            if (dead.customCounters.isSavePoint === 1 || dead.customCounters.isEcho === 1) continue;
+            dead.lifecycle = 'ALIVE';
+            dead.hp = Math.max(1, Math.floor((dead.maxHp * 70) / 100));
+            dead.pos.x = clampInt(pos.x + (revived - 1) * 180, 360, LOGICAL_WIDTH - 360);
+            dead.pos.y = clampInt(pos.y, 2400, 10600);
+            dead.reviveCompleteTick = null;
+            revived += 1;
             ctx.emitVisualCue({
-              type: 'TEXT_POP',
-              pos: { x: bossEntity.pos.x, y: bossEntity.pos.y },
-              entityId: bossEntity.entityId,
-              text: '坐标已锁定！',
-              durationTicks: 40,
+              type: 'REWIND_RIPPLE',
+              pos: { x: dead.pos.x, y: dead.pos.y },
+              entityId: dead.entityId,
+              text: '存档点拉回！',
+              durationTicks: 24,
             });
+          }
+          return revived;
+        },
+      },
+      mimicHuman: {
+        isInEnemyAntiGimmickField: (entity) => this.isInEnemyAntiGimmickField(entity),
+      },
+      inkBlob: {
+        onInkPaintArea: (_source, center, radius, ctx) => {
+          if (!this.activeBoss) return;
+          if (this.activeBoss.state.bossId === 'BOSS_PARADOX_BOX') {
+            this.paradoxBoxController.onInkPaintArea(
+              this.activeBoss.state,
+              center,
+              radius,
+              ctx,
+            );
+          } else if (this.activeBoss.state.bossId === 'BOSS_ABSOLUTE_NUM') {
+            this.absoluteNumController.onInkPaintArea(
+              this.activeBoss.state,
+              center,
+              radius,
+              ctx,
+            );
           }
         },
       },
@@ -670,8 +779,44 @@ export class BattleEngine {
       },
     });
 
+    const pseudoGod = createBossPseudoGodContract({
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
+      getActionLogSummary: () =>
+        `刷新${this.actionRefreshCount}/加速${this.actionSpeedToggleCount}/反杀${this.actionScamHijackCount}`,
+    });
+
+    this.paradoxBoxController = createBossParadoxBoxController({
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
+    });
+
+    this.absoluteNumController = createBossAbsoluteNumController({
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
+      upsertUiPylonScam: (avatarEntityId, slot, hp, maxHp, durationTicks) => {
+        this.scamController.upsertUiHiddenAvatar(
+          this.currentTick,
+          avatarEntityId,
+          slot,
+          hp,
+          maxHp,
+          durationTicks,
+        );
+      },
+      removeUiPylonScam: (avatarEntityId) => {
+        this.scamController.removeUiAvatar(avatarEntityId);
+      },
+    });
+
     this.bossContracts.set(landlady.config.id, landlady);
     this.bossContracts.set(hive.config.id, hive);
+    this.bossContracts.set(pseudoGod.config.id, pseudoGod);
+    this.bossContracts.set(this.paradoxBoxController.contract.config.id, this.paradoxBoxController.contract);
+    this.bossContracts.set(this.absoluteNumController.contract.config.id, this.absoluteNumController.contract);
 
     if (this.activeScenario === 'SIEGE_NIGHTMARE') {
       this.enterPrepPhase();
@@ -706,6 +851,44 @@ export class BattleEngine {
     return this.activeBoss ? this.activeBoss.state : null;
   }
 
+  getNarrativeLog(): NarrativeLogSummary {
+    return this.narrativeLog;
+  }
+
+  getActionLogStats(): ActionLogStats {
+    return {
+      refreshCount: this.actionRefreshCount,
+      speedToggleCount: this.actionSpeedToggleCount,
+      scamHijackCount: this.actionScamHijackCount,
+      redactionUseCount: this.actionRedactionUseCount,
+    };
+  }
+
+  getSystemSlotEvaluations(): SystemSlotEvaluation[] {
+    return evaluateSystemSlots(
+      this.ownedSystemIds,
+      this.activeBoss?.state.immuneSystemIds ?? [],
+    );
+  }
+
+  equipSystem(systemId: SystemId): boolean {
+    if (this.ownedSystemIds.length >= MAX_SYSTEM_SLOTS) return false;
+    if (this.ownedSystemIds.includes(systemId)) return false;
+    this.ownedSystemIds.push(systemId);
+    this.systemStates.set(systemId, {
+      systemId,
+      equippedRound: this.round,
+      triggersUsed: 0,
+      lockedUntilRound: 0,
+      weakenedByConflict: false,
+    });
+    return true;
+  }
+
+  setEnemyOwnedSystemsForTest(systemIds: readonly SystemId[]): void {
+    this.enemyOwnedSystemIds = systemIds.slice();
+  }
+
   /**
    * 切换可玩场景并重置对局（供 Web MVP 调试台与单测一键进入 Boss/压测场景）。
    */
@@ -723,6 +906,24 @@ export class BattleEngine {
     this.playerProsperity = createInitialProsperityState();
     this.enemyProsperity = createInitialProsperityState();
     this.ownedSystemIds = scenario === 'BOSS_HIVE' ? ['S02'] : [];
+    this.enemyOwnedSystemIds = [];
+    this.systemStates.clear();
+    if (scenario === 'BOSS_HIVE') {
+      this.systemStates.set('S02', {
+        systemId: 'S02',
+        equippedRound: 1,
+        triggersUsed: 0,
+        lockedUntilRound: 0,
+        weakenedByConflict: false,
+      });
+    }
+    this.playerBoostedUnitIdThisRound = null;
+    this.sleptUnitIdsThisRound.clear();
+    this.pendingSleepUnitIdsNextRound.clear();
+    this.enemyNextRoundDamageBonusBps = 0;
+    this.currentS06Alignment = 'GOOD_HEAL';
+    this.playerStolenBuffNextSpawn = null;
+    this.lastNormalBannerTick = -999;
     this.systemLockUntilRound = 0;
     this.bannedUnitIds = [];
     this.hangedMvpUnitId = null;
@@ -774,30 +975,39 @@ export class BattleEngine {
       this.mode = 'COOP_RAID';
       this.playerArmyRoster = [];
       this.enemyArmyRoster = [];
-      this.draftCards = ['E02', 'A05', 'B04']
-        .map((unitId) => {
-          const cfg = this.unitConfigs.get(unitId);
-          if (!cfg) return null;
-          const seq = this.nextCardReplaceSeq;
-          this.nextCardReplaceSeq += 1;
-          return {
-            cardId: `hive-init-n${seq}-${unitId}`,
-            actionType: 'SPAWN' as const,
-            unitId: cfg.id,
-            systemId: null,
-            title: cfg.name,
-            subtitle: cfg.role,
-            spawnCount: Math.max(1, cfg.baseSpawnCount),
-            powerScore: cfg.powerScore,
-            isBlackedOut: false,
-            dodgeRemaining: 0,
-            cost: cfg.deployCost ?? DEFAULT_CARD_COST,
-            spriteId: cfg.spriteId ?? cfg.id,
-          };
-        })
-        .filter((card): card is NonNullable<typeof card> => card !== null);
+      this.draftCards = this.buildGuaranteedCards(['E02', 'A05', 'B04'], 'hive-init');
       this.startCombatPhase();
       this.spawnBoss('BOSS_HIVE');
+      return;
+    }
+
+    if (scenario === 'BOSS_PSEUDO_GOD') {
+      this.mode = 'COOP_RAID';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = this.buildGuaranteedCards(['C03', 'E02', 'B03'], 'pseudo-init');
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_PSEUDO_GOD');
+      return;
+    }
+
+    if (scenario === 'BOSS_PARADOX_BOX') {
+      this.mode = 'COOP_RAID';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = this.buildGuaranteedCards(['E01', 'E02', 'D06'], 'paradox-init');
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_PARADOX_BOX');
+      return;
+    }
+
+    if (scenario === 'BOSS_ABSOLUTE_NUM') {
+      this.mode = 'COOP_RAID';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = this.buildGuaranteedCards(['E02', 'E01', 'D04'], 'absnum-init');
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_ABSOLUTE_NUM');
       return;
     }
 
@@ -968,6 +1178,7 @@ export class BattleEngine {
           if (this.playerDeployEnergy < REFRESH_DRAFT_ENERGY_COST) return;
           this.playerDeployEnergy = Math.max(0, this.playerDeployEnergy - REFRESH_DRAFT_ENERGY_COST);
         }
+        this.actionRefreshCount += 1;
         this.triggerEnemyOverloadRadarResponse();
         this.refreshDraftCards();
         break;
@@ -980,12 +1191,17 @@ export class BattleEngine {
       }
 
       case 'SWITCH_SCENARIO': {
-        const next = cmd.scenario as PlayScenarioId;
+        const aliasNormalized =
+          cmd.scenario === 'BOSS_ABSOLUTE_ONE' ? 'BOSS_ABSOLUTE_NUM' : cmd.scenario;
+        const next = aliasNormalized as PlayScenarioId;
         if (
           next === 'SIEGE_NIGHTMARE' ||
           next === 'PVP_STANDARD' ||
           next === 'BOSS_LANDLADY' ||
           next === 'BOSS_HIVE' ||
+          next === 'BOSS_PSEUDO_GOD' ||
+          next === 'BOSS_PARADOX_BOX' ||
+          next === 'BOSS_ABSOLUTE_NUM' ||
           next === 'GOOSE_STRESS'
         ) {
           this.startScenario(next);
@@ -994,6 +1210,7 @@ export class BattleEngine {
       }
 
       case 'TOGGLE_SPEED': {
+        this.actionSpeedToggleCount += 1;
         this.triggerEnemyOverloadRadarResponse();
         if (cmd.requested2x && this.playerProsperity.value >= 50) {
           // 顺境值高时触发单方面 2 倍速阴间诈骗（只给对面加速）
@@ -1033,9 +1250,7 @@ export class BattleEngine {
 
       case 'SELECT_SYSTEM': {
         if (this.phase !== 'ROUND_RESULT') return;
-        if (this.ownedSystemIds.length >= MAX_SYSTEM_SLOTS) return;
-        if (!this.ownedSystemIds.includes(cmd.systemId)) {
-          this.ownedSystemIds.push(cmd.systemId);
+        if (this.equipSystem(cmd.systemId)) {
           this.ruleContext.emitVisualCue({
             type: 'TEXT_POP',
             text: `已装载残缺系统 ${cmd.systemId}`,
@@ -1132,6 +1347,9 @@ export class BattleEngine {
     }
 
     // 2) 全整数确定性分频回能（+9/s，无浮点漂移）& 过热税衰减 & 借贷锁能倒计时
+    if (this.ownedSystemIds.includes('S06') && this.currentTick % 100 === 0) {
+      this.runSystemTrigger('S06', 'ON_TICK');
+    }
     if (this.playerOverheatStacks > 0 && this.currentTick >= this.playerOverheatExpiresTick) {
       this.playerOverheatStacks -= 1;
       this.playerOverheatExpiresTick =
@@ -1386,6 +1604,8 @@ export class BattleEngine {
       redlineWarningRemainingTicks: warningRemain,
       realTimeDeployEnabled: true,
       refreshEnergyCost: REFRESH_DRAFT_ENERGY_COST,
+      systemSlotEvaluations: this.getSystemSlotEvaluations(),
+      bossMechanicHint: bossConfig ? bossConfig.counterSummary : null,
       activeScenarioId: this.activeScenario,
       waveBriefing,
       counterBannerText: this.counterBannerText,
@@ -1399,6 +1619,8 @@ export class BattleEngine {
       visualCues: this.visualCues.slice(),
       hud: this.scamController.applyToHudViewModel(baseHud),
       settlement: this.settlement,
+      paradoxRooms: bossState?.paradoxRooms ? bossState.paradoxRooms.slice() : undefined,
+      powerPylons: bossState?.powerPylons ? bossState.powerPylons.slice() : undefined,
     };
   }
 
@@ -1603,6 +1825,7 @@ export class BattleEngine {
     this.scamController.removeByType('UI_HIDDEN_AVATAR');
     this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
     this.draftDeadlineTick = this.currentTick + DRAFT_DURATION_TICKS;
+    this.runSystemsForPhase('PRE_DRAFT');
     this.refreshDraftCards();
 
     // 顺境值较高时自动概率触发长腿逃跑牌或墨水涂黑（纯粹基于 rng）
@@ -1675,11 +1898,19 @@ export class BattleEngine {
     this.enemyEmergencyPulseReady = true;
     this.playerPulseFlashTicks = 0;
     this.enemyPulseFlashTicks = 0;
-    this.playerReviveBlockedThisRound = this.ownedSystemIds.includes('S08');
+    this.playerReviveBlockedThisRound = false;
+    this.playerBoostedUnitIdThisRound = null;
+    this.sleptUnitIdsThisRound = new Set(this.pendingSleepUnitIdsNextRound);
+    this.pendingSleepUnitIdsNextRound.clear();
+    this.playerStolenBuffNextSpawn = null;
     this.siegeNextWaveIndex = 0;
     this.siegeNextScamIndex = 0;
     this.triggeredEmergencyIndices.clear();
     this.resetTacticalRoundState();
+    // BOSS_HIVE 第 1 回合开局保持 0 预刷我方单位（S02 仅作 P2 免疫校验与后续回合生效）
+    if (!(this.activeScenario === 'BOSS_HIVE' && this.currentTick === 0)) {
+      this.runSystemsForPhase('PRE_COMBAT');
+    }
     if (this.draftCards.length === 0) {
       if (this.activeScenario === 'SIEGE_NIGHTMARE') {
         this.prepareGuaranteedCounterHand();
@@ -1883,6 +2114,7 @@ export class BattleEngine {
         other.lifecycle === 'ALIVE' &&
         other.tier !== 'AVATAR' &&
         !this.areAllies(self, other) &&
+        !(self.unitId !== 'D04' && this.ruleContext.hasStatus(other, 'DISGUISED')) &&
         !(
           other.tier === 'BOSS' &&
           this.activeBoss?.state.entityId === other.entityId &&
@@ -2127,7 +2359,12 @@ export class BattleEngine {
       this.playerHearts = Math.max(0, this.playerHearts - 1);
     }
 
-    // 统计本回合 MVP 兵种
+    // 统计本回合 MVP 兵种 & 结算 S07 前辈遗言（触发 2 次自毁扣士气）
+    if (this.ownedSystemIds.includes('S07')) {
+      this.runSystemTrigger('S07', 'ROUND_END');
+    }
+    this.enemyNextRoundDamageBonusBps = 0;
+
     let mvpUnitId: UnitId | null = null;
     let mvpDmg = 0;
     for (const [unitId, dmg] of this.unitDamageStats) {
@@ -2357,6 +2594,15 @@ export class BattleEngine {
       spawnX = clampInt(spawnBase.x + jitterX, 600, LOGICAL_WIDTH - 600);
       spawnY = spawnBase.y;
     }
+    if (faction === 'PLAYER' && this.sleptUnitIdsThisRound.has(card.unitId)) {
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y },
+        text: `${card.title} 透支休眠中，本回合无法出战！`,
+        durationTicks: 24,
+      });
+      return;
+    }
     const created = this.ruleContext.spawnUnit({
       unitId: card.unitId,
       faction,
@@ -2367,6 +2613,26 @@ export class BattleEngine {
       count: spawnCount,
     });
     for (const unit of created) {
+      if (faction === 'PLAYER' && this.playerBoostedUnitIdThisRound === unit.unitId) {
+        unit.attack = Math.floor((unit.attack * 20000) / BPS_BASE);
+        unit.maxHp = Math.floor((unit.maxHp * 15000) / BPS_BASE);
+        unit.hp = unit.maxHp;
+      }
+      if (faction === 'PLAYER' && this.playerStolenBuffNextSpawn !== null) {
+        this.ruleContext.applyStatus(unit.entityId, {
+          type: this.playerStolenBuffNextSpawn,
+          sourceEntityId: null,
+          expiresTick: this.currentTick + 80,
+          value: 1,
+          stacks: 1,
+        });
+        this.playerStolenBuffNextSpawn = null;
+      }
+      if (faction === 'ENEMY' && this.enemyNextRoundDamageBonusBps > 0) {
+        unit.attack = Math.floor(
+          (unit.attack * (BPS_BASE + this.enemyNextRoundDamageBonusBps)) / BPS_BASE,
+        );
+      }
       this.entitySkillFlashUntil.set(unit.entityId, this.currentTick + 8);
       const isEnemyGateCamper = faction === 'ENEMY' && unit.unitId === 'D02';
       this.ruleContext.emitVisualCue({
@@ -2380,6 +2646,12 @@ export class BattleEngine {
     if (faction === 'PLAYER') {
       this.lastPickedCardUnitId = card.unitId;
       this.unitPickStats.set(card.unitId, (this.unitPickStats.get(card.unitId) ?? 0) + 1);
+      if (this.currentTick - this.combatStartTick <= 160) {
+        this.openingUnitPickCounts.set(
+          card.unitId,
+          (this.openingUnitPickCounts.get(card.unitId) ?? 0) + 1,
+        );
+      }
       this.playerArmyRoster.push(card.unitId);
     } else {
       this.enemyArmyRoster.push(card.unitId);
@@ -2481,6 +2753,7 @@ export class BattleEngine {
         });
       }
       this.playerDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.playerDeployEnergy + 10);
+      this.actionScamHijackCount += 1;
       this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
       this.ruleContext.emitVisualCue({
         type: 'ENERGY_REFUND',
@@ -2510,6 +2783,7 @@ export class BattleEngine {
           this.ruleContext.dispatchDamage(null, bossEntity.entityId, bossDmg, ['TRUE_DAMAGE'], 0);
         }
       }
+      this.actionScamHijackCount += 1;
       this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
       this.ruleContext.emitVisualCue({
         type: 'COUNTER_BANNER',
@@ -2524,6 +2798,7 @@ export class BattleEngine {
     if (toolId === 'REDACTION') {
       if (this.redactionUsesRemaining <= 0) return;
       this.redactionUsesRemaining -= 1;
+      this.actionRedactionUseCount += 1;
       const activeTypes = new Set(
         this.scamController
           .getActiveScams()
@@ -2701,7 +2976,11 @@ export class BattleEngine {
       text.includes('公证生效') ||
       text.includes('红笔划掉') ||
       text.includes('破窗追击') ||
-      text.includes('化身全破')
+      text.includes('化身全破') ||
+      text.includes('必成反噬') ||
+      text.includes('规则对冲自爆') ||
+      text.includes('供能桩全部切断') ||
+      text.includes('调频雷达显形')
     ) {
       return 0;
     }
@@ -2836,6 +3115,161 @@ export class BattleEngine {
     return this.platform.getStorage<NarrativeLogSummary>(NARRATIVE_LOG_STORAGE_KEY) ?? createEmptyNarrativeLog();
   }
 
+  private buildGuaranteedCards(unitIds: readonly UnitId[], prefix: string): CardOption[] {
+    return unitIds
+      .map((unitId) => {
+        const cfg = this.unitConfigs.get(unitId);
+        if (!cfg) return null;
+        const seq = this.nextCardReplaceSeq;
+        this.nextCardReplaceSeq += 1;
+        return {
+          cardId: `${prefix}-n${seq}-${unitId}`,
+          actionType: 'SPAWN' as const,
+          unitId: cfg.id,
+          systemId: null,
+          title: cfg.name,
+          subtitle: cfg.role,
+          spawnCount: Math.max(1, cfg.baseSpawnCount),
+          powerScore: cfg.powerScore,
+          isBlackedOut: false,
+          dodgeRemaining: 0,
+          cost: cfg.deployCost ?? DEFAULT_CARD_COST,
+          spriteId: cfg.spriteId ?? cfg.id,
+        };
+      })
+      .filter((card): card is NonNullable<typeof card> => card !== null);
+  }
+
+  private runSystemsForPhase(phase: 'PRE_DRAFT' | 'PRE_COMBAT'): void {
+    for (const systemId of this.ownedSystemIds.slice()) {
+      const behavior = SYSTEM_BEHAVIOR_MAP.get(systemId);
+      if (!behavior || !behavior.triggerPhases.includes(phase)) continue;
+      this.runSystemTrigger(systemId, phase);
+    }
+  }
+
+  private runSystemTrigger(
+    systemId: SystemId,
+    _phase: 'PRE_DRAFT' | 'PRE_COMBAT' | 'ON_ALLY_DEATH' | 'ON_TICK' | 'ROUND_END',
+  ): void {
+    const behavior = SYSTEM_BEHAVIOR_MAP.get(systemId);
+    if (!behavior) return;
+    const evals = this.getSystemSlotEvaluations();
+    const evaluation = evals.find((item) => item.systemId === systemId);
+    const effectivenessBps = evaluation?.effectivenessBps ?? BPS_BASE;
+    if (evaluation?.disabledByBoss) return;
+
+    const currentState: SystemRuntimeState = this.systemStates.get(systemId) ?? {
+      systemId,
+      equippedRound: this.round,
+      triggersUsed: 0,
+      lockedUntilRound: 0,
+      weakenedByConflict: effectivenessBps < BPS_BASE,
+    };
+
+    const playerPowerEstimate = this.deckUnitIds.reduce(
+      (sum, id) => sum + (this.unitConfigs.get(id)?.powerScore ?? 0),
+      0,
+    );
+    const enemyPowerEstimate = this.enemyArmyRoster.reduce(
+      (sum, id) => sum + (this.unitConfigs.get(id)?.powerScore ?? 0),
+      0,
+    );
+
+    const ctx: SystemEffectContext = {
+      round: this.round,
+      tick: this.currentTick,
+      ownerFaction: 'PLAYER',
+      rng: this.rng,
+      effectivenessBps,
+      state: { ...currentState, weakenedByConflict: effectivenessBps < BPS_BASE },
+      playerDeckUnitIds: this.deckUnitIds,
+      enemyDeckUnitIds: this.enemyArmyRoster,
+      playerPowerEstimate,
+      enemyPowerEstimate,
+      inheritedPassiveLabel: this.narrativeLog.lastDeathCard
+        ? `${this.narrativeLog.lastDeathCard}·残响`
+        : null,
+    };
+
+    const result = behavior.trigger(ctx);
+    if (!result.triggered) return;
+
+    this.systemStates.set(systemId, {
+      ...currentState,
+      triggersUsed: currentState.triggersUsed + 1,
+      weakenedByConflict: effectivenessBps < BPS_BASE,
+    });
+
+    if (result.bonusSpawnUnitIds && result.bonusSpawnUnitIds.length > 0 && this.phase === 'COMBAT') {
+      for (const unitId of result.bonusSpawnUnitIds) {
+        this.ruleContext.spawnUnit({
+          unitId,
+          faction: 'PLAYER',
+          pos: { x: PLAYER_SPAWN.x + this.rng.nextInt(-900, 900), y: PLAYER_SPAWN.y - 300 },
+          count: 1,
+        });
+      }
+    }
+    if (result.enemyNextRoundDamageBonusBps && result.enemyNextRoundDamageBonusBps > 0) {
+      this.enemyNextRoundDamageBonusBps += result.enemyNextRoundDamageBonusBps;
+    }
+    if (result.stolenBuffType) {
+      this.playerStolenBuffNextSpawn = result.stolenBuffType;
+    }
+    if (result.boostedUnitId) {
+      this.playerBoostedUnitIdThisRound = result.boostedUnitId;
+    }
+    if (result.sleepNextRoundUnitId) {
+      this.pendingSleepUnitIdsNextRound.add(result.sleepNextRoundUnitId);
+    }
+    if (result.alignmentMode) {
+      this.currentS06Alignment = result.alignmentMode;
+    }
+    if (result.blockOwnReviveThisRound) {
+      this.playerReviveBlockedThisRound = true;
+    }
+    if (result.selfDestructed) {
+      this.ownedSystemIds = this.ownedSystemIds.filter((id) => id !== systemId);
+      this.systemStates.delete(systemId);
+      if (result.moraleDelta && result.moraleDelta < 0) {
+        this.playerHearts = Math.max(0, this.playerHearts + result.moraleDelta);
+      }
+    }
+    if (result.summaryText) {
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 9200 },
+        text: result.summaryText,
+        durationTicks: 34,
+      });
+    }
+  }
+
+  private handleS06AllyDeath(victim: UnitRuntimeState): void {
+    if (victim.faction !== 'PLAYER' || !this.ownedSystemIds.includes('S06')) return;
+    const evalItem = this.getSystemSlotEvaluations().find((e) => e.systemId === 'S06');
+    if (evalItem?.disabledByBoss) return;
+    const eff = evalItem?.effectivenessBps ?? BPS_BASE;
+    this.runSystemTrigger('S06', 'ON_ALLY_DEATH');
+
+    if (this.currentS06Alignment === 'GOOD_HEAL') {
+      const healAmount = Math.max(10, Math.floor((victim.maxHp * 2000 * eff) / (BPS_BASE * BPS_BASE)));
+      for (const ally of this.ruleContext.getAliveEntities('PLAYER')) {
+        this.ruleContext.healEntity(ally.entityId, healAmount, null);
+      }
+    } else {
+      const dmgAmount = Math.max(10, Math.floor((victim.maxHp * 3000 * eff) / (BPS_BASE * BPS_BASE)));
+      for (const enemy of this.ruleContext.getAliveEntities('ENEMY')) {
+        const dx = enemy.pos.x - victim.pos.x;
+        const dy = enemy.pos.y - victim.pos.y;
+        if (dx * dx + dy * dy <= 1600 * 1600) {
+          this.ruleContext.dispatchDamage(null, enemy.entityId, dmgAmount, ['AOE', 'NON_DIRECT'], 1);
+        }
+      }
+    }
+  }
+
   private updateAndSaveNarrativeLog(didWin: boolean): void {
     let mostUsed = this.narrativeLog.mostUsedUnit;
     let bestCount = 0;
@@ -2845,13 +3279,40 @@ export class BattleEngine {
         mostUsed = id;
       }
     }
+    let favoriteOpening = this.narrativeLog.favoriteOpeningUnit ?? null;
+    let bestOpeningCount = 0;
+    for (const [id, count] of this.openingUnitPickCounts) {
+      if (count > bestOpeningCount) {
+        bestOpeningCount = count;
+        favoriteOpening = id;
+      }
+    }
+    if (!didWin) {
+      const cause = this.activeBoss
+        ? `败于 ${this.activeBoss.contract.config.name}`
+        : `第 ${this.round} 波失守`;
+      this.recentDeathCauses = [cause, ...this.recentDeathCauses].slice(0, 6);
+    }
+    const lastChapterBanner =
+      this.activeBoss?.state.chapterBannerText ??
+      `《零号切面 · 回合 ${this.round} 复盘：刷新${this.actionRefreshCount}/反杀${this.actionScamHijackCount}/红笔${this.actionRedactionUseCount}》`;
+
     this.narrativeLog = {
       totalMatches: this.narrativeLog.totalMatches + 1,
       consecutiveLossesToBoss:
-        !didWin && this.activeBoss ? this.narrativeLog.consecutiveLossesToBoss + 1 : didWin ? 0 : this.narrativeLog.consecutiveLossesToBoss,
+        !didWin && this.activeBoss
+          ? this.narrativeLog.consecutiveLossesToBoss + 1
+          : didWin
+            ? 0
+            : this.narrativeLog.consecutiveLossesToBoss,
       mostUsedUnit: mostUsed,
-      lastDeathCard: !didWin ? this.lastPickedCardUnitId ?? this.narrativeLog.lastDeathCard : this.narrativeLog.lastDeathCard,
+      lastDeathCard: !didWin
+        ? this.lastPickedCardUnitId ?? this.narrativeLog.lastDeathCard
+        : this.narrativeLog.lastDeathCard,
       winRateDeck: didWin ? this.playerArmyRoster.slice(0, 6) : this.narrativeLog.winRateDeck,
+      recentDeathCauses: this.recentDeathCauses.slice(),
+      favoriteOpeningUnit: favoriteOpening,
+      lastChapterBanner,
     };
     this.platform?.setStorage(NARRATIVE_LOG_STORAGE_KEY, this.narrativeLog);
   }
@@ -2902,6 +3363,15 @@ export class BattleEngine {
       getFactionSpawnPoint(faction: PlayableFaction): Vec2Int {
         const pt = faction === 'PLAYER' ? PLAYER_SPAWN : ENEMY_SPAWN;
         return { x: pt.x, y: pt.y };
+      },
+      getActiveSystemCount(faction: PlayableFaction): number {
+        if (faction === 'PLAYER') {
+          return getActiveSystemCount(
+            engine.ownedSystemIds,
+            engine.activeBoss?.state.immuneSystemIds ?? [],
+          );
+        }
+        return getActiveSystemCount(engine.enemyOwnedSystemIds, []);
       },
       spawnUnit(req: SpawnRequest): readonly UnitRuntimeState[] {
         const config = engine.unitConfigs.get(req.unitId) ?? PHASE1_UNITS[0];
@@ -3034,10 +3504,40 @@ export class BattleEngine {
             }
           },
           debtLedger: engine.debtLedger,
+          isGuaranteedProcActive: () =>
+            Boolean(
+              engine.activeBoss &&
+                engine.activeBoss.state.stageState === 'ENGAGED' &&
+                engine.activeBoss.state.guaranteedProcActive,
+            ),
+          isNumericCrushActive: (targetEntity) =>
+            Boolean(
+              engine.activeBoss &&
+                engine.activeBoss.state.entityId === targetEntity.entityId &&
+                engine.activeBoss.state.numericCrushActive,
+            ),
+          onInstantRevive: (revived) => {
+            engine.handleReviveCompleted(revived);
+          },
+          onDirectDamageResolved: (victim, actualDamage, flags, ctx) => {
+            triggerTwistedNurseConversion(victim, actualDamage, flags, ctx);
+          },
+          onCriticalDamage: (_src, _victim, ctx) => {
+            if (!engine.inChimeNotify) {
+              engine.inChimeNotify = true;
+              try {
+                notifyShatteredChimes(ctx);
+              } finally {
+                engine.inChimeNotify = false;
+              }
+            }
+          },
           onUnitDied: (victim) => {
             if (victim.tier === 'BOSS' && engine.activeBoss?.state.entityId === victim.entityId) {
               engine.finishCombatRound(true);
+              return;
             }
+            engine.handleS06AllyDeath(victim);
           },
           onUnitErased: (victim, reason) => {
             engine.ruleContext.emitVisualCue({
@@ -3057,8 +3557,31 @@ export class BattleEngine {
       ): number {
         const target = engine.getEntity(targetEntityId);
         if (!target || target.lifecycle !== 'ALIVE') return 0;
-        if (engine.isReadOnlyBlocked(target)) return 0;
         const requested = Math.max(0, Math.floor(amount));
+        // 迷雾星海·嵌套悖论箱：回血变真伤子房间规则
+        if (
+          requested > 0 &&
+          engine.activeBoss &&
+          engine.activeBoss.state.bossId === 'BOSS_PARADOX_BOX' &&
+          engine.paradoxBoxController.isInHealToTrueDmgRoom(engine.activeBoss.state, target.pos)
+        ) {
+          engine.ruleContext.dispatchDamage(
+            engine.activeBoss.state.entityId,
+            target.entityId,
+            requested,
+            ['TRUE_DAMAGE', 'NON_DIRECT'],
+            1,
+          );
+          engine.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            pos: { x: target.pos.x, y: target.pos.y },
+            entityId: target.entityId,
+            text: `回血转真伤 -${requested}`,
+            durationTicks: 22,
+          });
+          return 0;
+        }
+        if (engine.isReadOnlyBlocked(target)) return 0;
         const healed = Math.min(requested, Math.max(0, target.maxHp - target.hp));
         target.hp += healed;
         return healed;
@@ -3086,25 +3609,51 @@ export class BattleEngine {
             engine.currentTick + Math.min(Math.max(1, cue.durationTicks), BOSS_CHAPTER_BANNER_MAX_TICKS);
         }
         if (cue.type === 'COUNTER_BANNER' && cue.text) {
-          const isHighPriorityBanner = cue.text.includes('破窗追击');
+          const isHighPriorityBanner =
+            cue.text.includes('破窗追击') ||
+            cue.text.includes('击退') ||
+            cue.text.includes('觉醒') ||
+            cue.text.includes('必成反噬') ||
+            cue.text.includes('规则对冲自爆') ||
+            cue.text.includes('供能桩全部切断') ||
+            cue.text.includes('反客为主') ||
+            cue.text.includes('公证生效') ||
+            cue.text.includes('红笔划掉') ||
+            cue.text.includes('化身全破') ||
+            cue.text.includes('调频雷达显形');
+
+          const sourceEntity =
+            cue.entityId !== undefined ? engine.getEntity(cue.entityId) : null;
+          const isEnemyRoutineBanner =
+            !isHighPriorityBanner &&
+            sourceEntity !== null &&
+            sourceEntity.faction !== 'PLAYER';
+          const isNormalThrottled =
+            !isHighPriorityBanner &&
+            engine.currentTick < engine.lastNormalBannerTick + 24;
           const priorityLocked = engine.currentTick < engine.counterBannerPriorityUntilTick;
-          if (isHighPriorityBanner || !priorityLocked) {
+
+          if (!isEnemyRoutineBanner && (isHighPriorityBanner || (!priorityLocked && !isNormalThrottled))) {
             engine.counterBannerText = cue.text;
             engine.counterBannerUntilTick =
               engine.currentTick + Math.max(cue.durationTicks, COUNTER_BANNER_MIN_TICKS);
-            if (isHighPriorityBanner) {
+            if (cue.text.includes('破窗追击')) {
               engine.counterBannerPriorityUntilTick = engine.currentTick + 24;
             }
+            if (!isHighPriorityBanner) {
+              engine.lastNormalBannerTick = engine.currentTick;
+            }
+            engine.screenShakeUntilTick = Math.max(
+              engine.screenShakeUntilTick,
+              engine.currentTick + SCREEN_SHAKE_TICKS,
+            );
+            engine.hitStopVisualUntilTick = Math.max(
+              engine.hitStopVisualUntilTick,
+              engine.currentTick + 3,
+            );
           }
-          engine.screenShakeUntilTick = Math.max(
-            engine.screenShakeUntilTick,
-            engine.currentTick + SCREEN_SHAKE_TICKS,
-          );
-          engine.hitStopVisualUntilTick = Math.max(
-            engine.hitStopVisualUntilTick,
-            engine.currentTick + 3,
-          );
-          const refund = engine.computeCounterRefund(cue.text);
+
+          const refund = isEnemyRoutineBanner ? 0 : engine.computeCounterRefund(cue.text);
           if (refund > 0 && engine.currentTick >= engine.lastCounterRefundTick + 16) {
             engine.lastCounterRefundTick = engine.currentTick;
             engine.playerDeployEnergy = Math.min(
@@ -3120,6 +3669,15 @@ export class BattleEngine {
               durationTicks: 30,
             });
             engine.nextCueId += 1;
+          }
+
+          if (isHighPriorityBanner && !engine.inChimeNotify) {
+            engine.inChimeNotify = true;
+            try {
+              notifyShatteredChimes(engine.ruleContext);
+            } finally {
+              engine.inChimeNotify = false;
+            }
           }
         }
       },

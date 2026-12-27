@@ -73,6 +73,9 @@ if (canvas && hudRoot) {
       { id: 'PVP_STANDARD', label: '标准 PvP' },
       { id: 'BOSS_LANDLADY', label: '记仇老板娘' },
       { id: 'BOSS_HIVE', label: '废案母巢' },
+      { id: 'BOSS_PSEUDO_GOD', label: '⚡ Lv.9999伪神' },
+      { id: 'BOSS_PARADOX_BOX', label: '▣ 嵌套悖论箱' },
+      { id: 'BOSS_ABSOLUTE_NUM', label: '✊ 绝对数值体' },
       { id: 'GOOSE_STRESS', label: '200鹅合体压测' },
     ];
     for (const item of scenarios) {
@@ -151,6 +154,30 @@ if (canvas && hudRoot) {
       updateDebugPanel();
     });
 
+    const sysLabel = document.createElement('div');
+    sysLabel.className = 'dbg-group-label';
+    sysLabel.textContent = '测试残缺系统';
+
+    const sysGrid = document.createElement('div');
+    sysGrid.className = 'dbg-grid';
+
+    const sysPresets: readonly { label: string; ids: readonly string[] }[] = [
+      { label: 'S01+S04冲突', ids: ['S01', 'S04'] },
+      { label: 'S05+S08冲突', ids: ['S05', 'S08'] },
+    ];
+    for (const preset of sysPresets) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dbg-btn';
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        for (const id of preset.ids) engine.equipSystem(id);
+        renderer.render(engine.getRenderSnapshot());
+        updateDebugPanel();
+      });
+      sysGrid.append(btn);
+    }
+
     loopGrid.append(pauseBtn, stepBtn);
     debugDrawer.replaceChildren(
       title,
@@ -159,6 +186,8 @@ if (canvas && hudRoot) {
       scenarioGrid,
       scamLabel,
       scamGrid,
+      sysLabel,
+      sysGrid,
       loopLabel,
       loopGrid,
     );
