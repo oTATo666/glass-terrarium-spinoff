@@ -71,7 +71,7 @@ export class ArchiveTerminalSplash {
     const sub = createEl(
       'div',
       `margin-top:4px;font-size:10px;color:${C.cyan};letter-spacing:0.6px;`,
-      '30 异常兵种 · 8 残缺系统 · 8 大多阶段机制 Boss',
+      '30 异常兵种 · 8 残缺系统 · 8 大 Boss · 恶魔左轮轮盘',
     );
     hero.append(tag, title, sub);
 

@@ -16,6 +16,7 @@ import {
 } from '@/types';
 import { drawBossCutinPortrait, createCharacterPortraitCanvas } from '../art';
 import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
+import { RevolverRoulettePanel } from './RevolverRoulettePanel';
 
 export type PortraitMetaTarget = 'TERMINAL' | 'COMPENDIUM' | 'DECK_BUILDER' | 'DEATH_GALLERY';
 
@@ -317,7 +318,9 @@ export class PortraitHud {
   private readonly muteBtn: HTMLButtonElement;
   private readonly notarizeBtn: HTMLButtonElement;
   private readonly redactionBtn: HTMLButtonElement;
+  private readonly rouletteBtn: HTMLButtonElement;
   private readonly overdraftBtn: HTMLButtonElement;
+  private readonly roulettePanel: RevolverRoulettePanel;
   private readonly onToggleMute: (() => boolean) | null;
   private readonly onOpenMeta: ((target: PortraitMetaTarget) => void) | null;
   private readonly modeButtons = new Map<string, HTMLButtonElement>();
@@ -715,15 +718,15 @@ export class PortraitHud {
     this.element.append(speedAnchor);
     this.anchors.set('SPEED_BTN', speedAnchor);
 
-    // 桌边禁忌道具栏（位于卡槽下方、能量条正上方）
+    // 桌边禁忌道具栏（位于卡槽下方、能量条正上方）：红笔 / 恶魔左轮轮盘 / 透支
     const deskBar = createEl(
       'div',
-      'position:absolute;left:8px;right:8px;bottom:44px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;z-index:10;',
+      'position:absolute;left:8px;right:8px;bottom:44px;display:flex;justify-content:space-between;gap:5px;pointer-events:none;z-index:10;',
     );
     this.redactionBtn = createEl(
       'button',
-      `flex:1;padding:3px 6px;border-radius:3px;border:1.5px solid ${C.crimson};background:linear-gradient(90deg,rgba(62,12,28,0.94),rgba(26,12,34,0.94));color:#ffd6de;font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,0.65);`,
-      '✒ 红笔划掉 (1)',
+      `flex:1;padding:3px 4px;border-radius:3px;border:1.5px solid ${C.crimson};background:linear-gradient(90deg,rgba(62,12,28,0.94),rgba(26,12,34,0.94));color:#ffd6de;font-family:inherit;font-size:9.5px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,0.65);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`,
+      '✒ 红笔 (1)',
     );
     this.redactionBtn.type = 'button';
     this.redactionBtn.addEventListener('click', () => {
@@ -732,10 +735,24 @@ export class PortraitHud {
       this.onCommand({ type: 'USE_DESK_TOOL', toolId: 'REDACTION', tick: hud.tick });
     });
 
+    this.rouletteBtn = createEl(
+      'button',
+      `flex:1.18;padding:3px 4px;border-radius:3px;border:1.5px solid ${C.gold};background:linear-gradient(90deg,rgba(78,24,42,0.96),rgba(54,34,14,0.96));color:${C.gold};font-family:inherit;font-size:9.5px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),0 2px 10px rgba(255,209,102,0.28);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`,
+      '🔫 轮盘 2🔴4⚪',
+    );
+    this.rouletteBtn.type = 'button';
+    this.rouletteBtn.addEventListener('click', () => {
+      const opened = this.roulettePanel.toggle();
+      const hud = this.latestHud;
+      if (opened && hud) {
+        this.roulettePanel.render(hud.roulette, hud.tick, hud.player.deployEnergy ?? 0);
+      }
+    });
+
     this.overdraftBtn = createEl(
       'button',
-      `flex:1;padding:3px 6px;border-radius:3px;border:1.5px solid ${C.gold};background:linear-gradient(90deg,rgba(56,38,12,0.94),rgba(26,18,36,0.94));color:${C.gold};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,0.65);`,
-      '⛓ 透支 +45 (1)',
+      `flex:1;padding:3px 4px;border-radius:3px;border:1.5px solid ${C.goldDim};background:linear-gradient(90deg,rgba(56,38,12,0.94),rgba(26,18,36,0.94));color:${C.gold};font-family:inherit;font-size:9.5px;font-weight:700;cursor:pointer;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,0.65);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`,
+      '⛓ 透支 (1)',
     );
     this.overdraftBtn.type = 'button';
     this.overdraftBtn.addEventListener('click', () => {
@@ -743,8 +760,17 @@ export class PortraitHud {
       if (!hud) return;
       this.onCommand({ type: 'USE_DESK_TOOL', toolId: 'OVERDRAFT', tick: hud.tick });
     });
-    deskBar.append(this.redactionBtn, this.overdraftBtn);
+    deskBar.append(this.redactionBtn, this.rouletteBtn, this.overdraftBtn);
     this.element.append(deskBar);
+
+    // 恶魔左轮 · 琉璃俄罗斯轮盘浮层面板
+    this.roulettePanel = new RevolverRoulettePanel({
+      onCommand: (cmd) => this.onCommand(cmd),
+      onClose: () => {
+        this.rouletteBtn.style.borderColor = C.gold;
+      },
+    });
+    this.element.append(this.roulettePanel.element);
 
     // 底部：10 格像素实时部署能量条
     this.energyBar = createEnergyBar();
@@ -1055,12 +1081,41 @@ export class PortraitHud {
     const redUses = redaction?.usesRemaining ?? 0;
     this.redactionBtn.disabled = redUses <= 0;
     this.redactionBtn.style.opacity = redUses > 0 ? '1' : '0.42';
-    setText(this.redactionBtn, redUses > 0 ? `✒ 红笔划掉 (${redUses})` : '✒ 已划掉');
+    setText(this.redactionBtn, redUses > 0 ? `✒ 红笔 (${redUses})` : '✒ 已划掉');
 
     const ovUses = overdraft?.usesRemaining ?? 0;
     this.overdraftBtn.disabled = ovUses <= 0;
     this.overdraftBtn.style.opacity = ovUses > 0 ? '1' : '0.42';
-    setText(this.overdraftBtn, ovUses > 0 ? `⛓ 透支 +45 (${ovUses})` : '⛓ 已透支');
+    setText(this.overdraftBtn, ovUses > 0 ? `⛓ 透支 (${ovUses})` : '⛓ 已透支');
+
+    const r = hud.roulette;
+    if (hud.phase === 'ROUND_RESULT' || hud.phase === 'MATCH_END') {
+      this.roulettePanel.hide();
+    }
+    const canUseRoulette = hud.phase === 'COMBAT' || hud.phase === 'PREP';
+    this.rouletteBtn.disabled = !canUseRoulette || !r;
+    this.rouletteBtn.style.opacity = canUseRoulette && r ? '1' : '0.42';
+    if (r) {
+      if (r.reloadTicksRemaining > 0) {
+        const sec = Math.max(1, Math.ceil(r.reloadTicksRemaining / TICK_RATE));
+        setText(this.rouletteBtn, `♻ 装填 ${sec}s`);
+      } else {
+        setText(
+          this.rouletteBtn,
+          r.sawedOffActive
+            ? `🪚 轮盘 ${r.liveRemaining}🔴${r.blankRemaining}⚪`
+            : `🔫 轮盘 ${r.liveRemaining}🔴${r.blankRemaining}⚪`,
+        );
+      }
+      this.rouletteBtn.style.borderColor = r.sawedOffActive
+        ? hud.tick % 4 < 2
+          ? C.crimson
+          : C.gold
+        : this.roulettePanel.isVisible()
+          ? C.cyan
+          : C.gold;
+      this.roulettePanel.render(r, hud.tick, hud.player.deployEnergy ?? 0);
+    }
   }
 
   private renderSystemSlots(evals: readonly SystemSlotEvaluation[]): void {

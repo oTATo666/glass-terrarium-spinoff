@@ -110,7 +110,11 @@ export type VisualCueType =
   | 'REDACTION_SLASH'
   | 'GLASS_SHATTER'
   | 'SCAM_HIJACK_AD'
-  | 'ENERGY_REFUND';
+  | 'ENERGY_REFUND'
+  | 'ROULETTE_LIVE'
+  | 'ROULETTE_BLANK'
+  | 'ROULETTE_SPIN'
+  | 'ROULETTE_PEEK';
 
 /** 供渲染层消费的轻量表现提示事件 */
 export interface VisualCueEvent {

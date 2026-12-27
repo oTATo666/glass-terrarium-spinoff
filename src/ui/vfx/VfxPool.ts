@@ -356,6 +356,89 @@ export class VfxPool {
     }
   }
 
+  public spawnMuzzleBlast(
+    x: number,
+    y: number,
+    isLive: boolean,
+    isSawedOff = false,
+  ): void {
+    if (isLive) {
+      const r1 = this.allocRing();
+      r1.x = x;
+      r1.y = y;
+      r1.radius = 12;
+      r1.maxRadius = isSawedOff ? 185 : 135;
+      r1.lineWidth = isSawedOff ? 7 : 5;
+      r1.maxLife = 24;
+      r1.life = 24;
+      r1.color = '#ff2e55';
+      r1.isDouble = true;
+
+      const r2 = this.allocRing();
+      r2.x = x;
+      r2.y = y;
+      r2.radius = 6;
+      r2.maxRadius = isSawedOff ? 130 : 92;
+      r2.lineWidth = 4;
+      r2.maxLife = 18;
+      r2.life = 18;
+      r2.color = '#ffd166';
+      r2.isDouble = false;
+
+      const count = isSawedOff ? 26 : 18;
+      for (let i = 0; i < count; i += 1) {
+        const p = this.allocParticle();
+        const angle = this.nextRand() * Math.PI * 2;
+        const speed = (isSawedOff ? 3.8 : 2.8) + this.nextRand() * (isSawedOff ? 7.2 : 5.4);
+        p.x = x;
+        p.y = y;
+        p.vx = Math.cos(angle) * speed;
+        p.vy = Math.sin(angle) * speed - 1.2;
+        p.size = (isSawedOff ? 3.8 : 2.8) + this.nextRand() * 4.2;
+        p.maxLife = 22 + this.nextRand() * 18;
+        p.life = p.maxLife;
+        p.gravity = 0.14;
+        p.drag = 0.93;
+        p.color = i % 4 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffd166' : '#ff2e55';
+        p.shape = i % 2 === 0 ? 1 : 2;
+        p.angle = angle;
+        p.spin = (this.nextRand() - 0.5) * 0.45;
+      }
+      return;
+    }
+
+    // 空包弹：清脆青银烟环 + 漂浮烟尘
+    const r = this.allocRing();
+    r.x = x;
+    r.y = y;
+    r.radius = 8;
+    r.maxRadius = 82;
+    r.lineWidth = 3;
+    r.maxLife = 22;
+    r.life = 22;
+    r.color = '#a8f0ea';
+    r.isDouble = false;
+
+    for (let i = 0; i < 8; i += 1) {
+      const p = this.allocParticle();
+      const angle = (i / 8) * Math.PI * 2 + (this.nextRand() - 0.5) * 0.4;
+      const speed = 1.1 + this.nextRand() * 2.1;
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(angle) * speed;
+      p.vy = Math.sin(angle) * speed - 0.8;
+      p.size = 3.2 + this.nextRand() * 2.8;
+      p.maxLife = 24 + this.nextRand() * 12;
+      p.life = p.maxLife;
+      p.gravity = -0.02;
+      p.drag = 0.92;
+      p.color = i % 2 === 0 ? '#d8e8f8' : '#7ee8df';
+      p.shape = 0;
+      p.angle = angle;
+      p.spin = 0;
+    }
+  }
+
   public step(dtNorm = 1): void {
     const dt = dtNorm < 0.05 ? 0.05 : dtNorm > 3 ? 3 : dtNorm;
 

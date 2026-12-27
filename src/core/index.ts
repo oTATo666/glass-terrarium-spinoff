@@ -3,6 +3,7 @@ export * from './EntityPool';
 export * from './TemporalBuffer';
 export * from './RulePipeline';
 export * from './UIScamController';
+export * from './RevolverRoulette';
 export * from './SystemSlotEvaluator';
 export * from './MetaProfileStore';
 export * from './BattleEngine';

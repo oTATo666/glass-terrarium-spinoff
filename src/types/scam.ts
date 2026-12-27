@@ -105,6 +105,42 @@ export interface WaveBriefingView {
 /** 桌边禁忌道具 ID */
 export type DeskToolId = 'REDACTION' | 'OVERDRAFT';
 
+/** 恶魔左轮（琉璃俄罗斯轮盘）弹种与状态 */
+export type RouletteShell = 'LIVE' | 'BLANK';
+export type RouletteChamberSlotState =
+  | 'UNKNOWN'
+  | 'SPENT_LIVE'
+  | 'SPENT_BLANK'
+  | 'PEEKED_LIVE'
+  | 'PEEKED_BLANK';
+export type RouletteActionType =
+  | 'SHOOT_ENEMY'
+  | 'SHOOT_SELF'
+  | 'PEEK'
+  | 'SAW'
+  | 'SPIN'
+  | 'RELOAD';
+export type RouletteOutcomeTone = 'NEUTRAL' | 'JACKPOT' | 'DANGER' | 'BLANK';
+
+/** 恶魔左轮轮盘只读视图模型（未开火且未偷看弹仓绝不泄露真实弹种） */
+export interface RouletteViewModel {
+  readonly magazineIndex: number;
+  readonly chambers: readonly RouletteChamberSlotState[];
+  readonly currentIndex: number;
+  readonly liveRemaining: number;
+  readonly blankRemaining: number;
+  readonly sawedOffActive: boolean;
+  readonly peekUsesRemaining: number;
+  readonly sawUsesRemaining: number;
+  readonly spinUsesRemaining: number;
+  readonly cooldownTicks: number;
+  readonly reloadTicksRemaining: number;
+  readonly lastOutcomeText: string | null;
+  readonly lastOutcomeTone: RouletteOutcomeTone;
+  readonly lastActionTick: number;
+  readonly streakCount: number;
+}
+
 /** 桌边禁忌道具视图模型 */
 export interface DeskToolView {
   readonly toolId: DeskToolId;
@@ -140,6 +176,7 @@ export type PlayerCommand =
   | { readonly type: 'DISMISS_FAKE_AD'; readonly scamId: string; readonly tick: number }
   | { readonly type: 'HIJACK_SCAM'; readonly scamId: string; readonly tick: number }
   | { readonly type: 'USE_DESK_TOOL'; readonly toolId: DeskToolId; readonly tick: number }
+  | { readonly type: 'ROULETTE_ACTION'; readonly action: RouletteActionType; readonly tick: number }
   | { readonly type: 'CRACK_DOME_WEAKPOINT'; readonly weakpointId: string; readonly tick: number }
   | { readonly type: 'SEND_QUICK_PHRASE'; readonly phraseId: string; readonly tick: number }
   | { readonly type: 'TOSS_SOUL_ANCHOR'; readonly anchorId: number; readonly tick: number }
@@ -209,6 +246,9 @@ export interface HudViewModel {
   readonly hpSwapNotarizeAvailable?: boolean;
   readonly hpSwapScamId?: string | null;
   readonly redactionSlashTicks?: number;
+  readonly roulette?: RouletteViewModel;
+  readonly vignetteFlashTicks?: number;
+  readonly vignetteFlashColor?: 'CRIMSON' | 'GOLD' | 'CYAN' | null;
 }
 
 /** 回合/整局结算展示数据 */

@@ -62,6 +62,18 @@ export const DESK_TOOL_OVERDRAFT_AMOUNT = 45;
 export const DESK_TOOL_OVERDRAFT_LOCK_TICKS = 80;
 /** 桌边道具·红笔划掉沉默压制时长（4s = 80 ticks） */
 export const DESK_TOOL_REDACTION_DURATION_TICKS = 80;
+/** 恶魔左轮（琉璃俄罗斯轮盘）确定性常量 */
+export const ROULETTE_CHAMBER_COUNT = 6;
+export const ROULETTE_COOLDOWN_TICKS = 16;
+export const ROULETTE_RELOAD_TICKS = 50;
+export const ROULETTE_ENEMY_LIVE_DMG = 260;
+export const ROULETTE_ENEMY_BASE_LIVE_DMG = 140;
+export const ROULETTE_SELF_LIVE_DMG = 150;
+export const ROULETTE_SELF_LIVE_SAWED_DMG = 240;
+export const ROULETTE_SELF_BLANK_ENERGY = 55;
+export const ROULETTE_SELF_BLANK_SAWED_ENERGY = 70;
+export const ROULETTE_SELF_BLANK_HASTE_TICKS = 80;
+export const ROULETTE_MANUAL_RELOAD_ENERGY_COST = 10;
 /** 合法精准空投逻辑区域边界 */
 export const DEPLOY_ZONE_MIN_X = 700;
 export const DEPLOY_ZONE_MAX_X = LOGICAL_WIDTH - 700;

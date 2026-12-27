@@ -20,6 +20,7 @@ import type {
   ProsperitySanctionType,
   ProsperityState,
   RenderSnapshot,
+  RouletteActionType,
   RoundSettlementView,
   RuleContext,
   SeededRNG,
@@ -69,6 +70,15 @@ import {
   MAX_SYSTEM_SLOTS,
   REFRESH_DRAFT_ENERGY_COST,
   REWIND_WINDOW_TICKS,
+  ROULETTE_CHAMBER_COUNT,
+  ROULETTE_ENEMY_BASE_LIVE_DMG,
+  ROULETTE_ENEMY_LIVE_DMG,
+  ROULETTE_MANUAL_RELOAD_ENERGY_COST,
+  ROULETTE_SELF_BLANK_ENERGY,
+  ROULETTE_SELF_BLANK_HASTE_TICKS,
+  ROULETTE_SELF_BLANK_SAWED_ENERGY,
+  ROULETTE_SELF_LIVE_DMG,
+  ROULETTE_SELF_LIVE_SAWED_DMG,
   TICK_RATE,
 } from '@/types';
 import {
@@ -96,6 +106,7 @@ import {
   type ParadoxBoxController,
 } from './bosses';
 import { EntityPool, mergeOverflowUnits, type EntityPoolStats } from './EntityPool';
+import { RevolverRoulette } from './RevolverRoulette';
 import { RulePipeline } from './RulePipeline';
 import { createSeededRng } from './SeededRng';
 import { evaluateSystemSlots, getActiveSystemCount } from './SystemSlotEvaluator';
@@ -458,6 +469,10 @@ export class BattleEngine {
   private readonly paradoxBoxController: ParadoxBoxController;
   private readonly absoluteNumController: AbsoluteNumController;
 
+  private readonly roulette = new RevolverRoulette(20261226);
+  private initialSeed = 20261226;
+  private vignetteFlashUntilTick = 0;
+  private vignetteFlashColor: 'CRIMSON' | 'GOLD' | 'CYAN' | null = null;
   private currentTick = 0;
   private round = 1;
   private mode: MatchMode;
@@ -569,7 +584,8 @@ export class BattleEngine {
   private readonly ruleContext: RuleContext;
 
   constructor(options: BattleEngineOptions = {}) {
-    this.rng = createSeededRng(options.seed ?? 20261226);
+    this.initialSeed = options.seed ?? 20261226;
+    this.rng = createSeededRng(this.initialSeed);
     this.mode = options.mode ?? 'PVP_DUEL';
     this.activeScenario = options.scenario ?? 'SIEGE_NIGHTMARE';
     this.platform = options.platform ?? null;
@@ -992,7 +1008,8 @@ export class BattleEngine {
    */
   startScenario(scenario: PlayScenarioId, seed?: number): void {
     if (seed !== undefined) {
-      this.rng.setState({ algorithm: 'mulberry32', seed: seed >>> 0, callCount: 0 });
+      this.initialSeed = seed >>> 0;
+      this.rng.setState({ algorithm: 'mulberry32', seed: this.initialSeed, callCount: 0 });
     }
     this.activeScenario = scenario;
     this.currentTick = 0;
@@ -1374,6 +1391,11 @@ export class BattleEngine {
         break;
       }
 
+      case 'ROULETTE_ACTION': {
+        this.handleRouletteAction(cmd.action);
+        break;
+      }
+
       case 'CRACK_DOME_WEAKPOINT': {
         this.handleCrackDomeWeakpoint(cmd.weakpointId);
         break;
@@ -1448,6 +1470,7 @@ export class BattleEngine {
     this.pruneZones();
     this.pruneSoulAnchors();
     this.scamController.pruneExpired(this.currentTick);
+    this.roulette.tickUpdate(this.currentTick);
 
     if (this.currentTick >= this.counterBannerUntilTick) {
       this.counterBannerText = null;
@@ -1736,6 +1759,10 @@ export class BattleEngine {
           .getActiveScams()
           .find((scam) => scam.type === 'HP_BAR_SWAP')?.scamId ?? null,
       redactionSlashTicks: Math.max(0, this.redactionSlashUntilTick - this.currentTick),
+      roulette: this.roulette.getViewModel(this.currentTick),
+      vignetteFlashTicks: Math.max(0, this.vignetteFlashUntilTick - this.currentTick),
+      vignetteFlashColor:
+        this.currentTick < this.vignetteFlashUntilTick ? this.vignetteFlashColor : null,
       bossChapterBanner:
         this.currentTick < this.bossChapterBannerUntilTick
           ? bossState?.chapterBannerText ?? null
@@ -2833,6 +2860,9 @@ export class BattleEngine {
   }
 
   private resetTacticalRoundState(): void {
+    this.roulette.resetForRound(this.initialSeed, this.round);
+    this.vignetteFlashUntilTick = 0;
+    this.vignetteFlashColor = null;
     this.playerOverheatStacks = 0;
     this.playerOverheatExpiresTick = 0;
     this.energyLockTicks = 0;
@@ -3001,6 +3031,251 @@ export class BattleEngine {
         text: `⛓ 透支借贷 +${DESK_TOOL_OVERDRAFT_AMOUNT} 能量！（回能锁定 4s）`,
         durationTicks: 34,
       });
+    }
+  }
+
+  private handleRouletteAction(action: RouletteActionType): void {
+    if (this.phase !== 'COMBAT' && this.phase !== 'PREP') return;
+
+    if (action === 'PEEK') {
+      const res = this.roulette.peek(this.currentTick);
+      if (!res.ok || !res.shell) return;
+      this.ruleContext.emitVisualCue({
+        type: 'ROULETTE_PEEK',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
+        text: res.shell,
+        durationTicks: 18,
+      });
+      return;
+    }
+
+    if (action === 'SAW') {
+      if (!this.roulette.saw(this.currentTick)) return;
+      this.ruleContext.emitVisualCue({
+        type: 'ROULETTE_SPIN',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
+        durationTicks: 14,
+      });
+      this.ruleContext.emitVisualCue({
+        type: 'TEXT_POP',
+        pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y - 360 },
+        text: '🪚 锯短枪管：下一发实弹×2!',
+        durationTicks: 30,
+      });
+      return;
+    }
+
+    if (action === 'SPIN') {
+      if (!this.roulette.spin(this.currentTick)) return;
+      this.ruleContext.emitVisualCue({
+        type: 'ROULETTE_SPIN',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
+        durationTicks: 16,
+      });
+      return;
+    }
+
+    if (action === 'RELOAD') {
+      const vm = this.roulette.getViewModel(this.currentTick);
+      if (vm.currentIndex < ROULETTE_CHAMBER_COUNT) {
+        if (this.playerDeployEnergy < ROULETTE_MANUAL_RELOAD_ENERGY_COST) return;
+        if (!this.roulette.manualReload(this.currentTick)) return;
+        this.playerDeployEnergy -= ROULETTE_MANUAL_RELOAD_ENERGY_COST;
+      } else if (!this.roulette.manualReload(this.currentTick)) {
+        return;
+      }
+      this.ruleContext.emitVisualCue({
+        type: 'ROULETTE_SPIN',
+        pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
+        durationTicks: 16,
+      });
+      return;
+    }
+
+    if (action === 'SHOOT_ENEMY') {
+      const res = this.roulette.pullTrigger(this.currentTick);
+      if (!res.ok || !res.shell) return;
+      const isSawed = res.sawedOff === true;
+      if (res.shell === 'LIVE') {
+        const dmg = isSawed ? ROULETTE_ENEMY_LIVE_DMG * 2 : ROULETTE_ENEMY_LIVE_DMG;
+        const target = this.pickHighestThreatEnemy();
+        const cuePos = target
+          ? { x: target.pos.x, y: target.pos.y }
+          : { x: ENEMY_BASE_POS.x, y: ENEMY_BASE_POS.y };
+        if (target) {
+          if (target.tier !== 'BOSS') {
+            this.ruleContext.removeStatus(target.entityId, 'INVINCIBLE');
+            this.ruleContext.removeStatus(target.entityId, 'HP_LOCKED');
+          }
+          this.ruleContext.applyStatus(target.entityId, {
+            type: 'STUNNED',
+            sourceEntityId: null,
+            expiresTick: this.currentTick + (isSawed ? 40 : 20),
+            value: 1,
+            stacks: 1,
+          });
+          this.ruleContext.dispatchDamage(
+            null,
+            target.entityId,
+            dmg,
+            ['TRUE_DAMAGE', 'CRITICAL'],
+            0,
+          );
+        } else {
+          const baseDmg = isSawed
+            ? ROULETTE_ENEMY_BASE_LIVE_DMG + 80
+            : ROULETTE_ENEMY_BASE_LIVE_DMG;
+          this.applyBaseDamage('ENEMY', baseDmg);
+        }
+        this.grantPlayerEnergy(12);
+        this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
+        this.screenShakeUntilTick = Math.max(
+          this.screenShakeUntilTick,
+          this.currentTick + (isSawed ? 14 : 9),
+        );
+        this.vignetteFlashColor = 'GOLD';
+        this.vignetteFlashUntilTick = this.currentTick + 12;
+        this.ruleContext.emitVisualCue({
+          type: 'ROULETTE_LIVE',
+          pos: cuePos,
+          text: isSawed ? 'SAWED' : 'LIVE',
+          durationTicks: 24,
+        });
+        this.ruleContext.emitVisualCue({
+          type: 'COUNTER_BANNER',
+          text: isSawed
+            ? '【双倍锯管处刑！轰碎敌军 -520！】'
+            : '【恶魔左轮实弹命中！穿甲 -260！】',
+          durationTicks: 44,
+        });
+        this.counterBannerPriorityUntilTick = Math.max(
+          this.counterBannerPriorityUntilTick,
+          this.currentTick + 20,
+        );
+        this.roulette.recordOutcome(
+          isSawed
+            ? '🔥 双倍锯管实弹命中！造成 520 真实伤害并返还 +12 能量！'
+            : '🔴 实弹命中高威胁敌军！造成 260 真实伤害并返还 +12 能量！',
+          'JACKPOT',
+          this.currentTick,
+          'INC',
+        );
+      } else {
+        this.enemyDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.enemyDeployEnergy + 15);
+        this.ruleContext.emitVisualCue({
+          type: 'ROULETTE_BLANK',
+          pos: { x: ENEMY_BASE_POS.x, y: ENEMY_BASE_POS.y },
+          text: '咔嗒！空包哑火...',
+          durationTicks: 22,
+        });
+        this.roulette.recordOutcome(
+          '⚪ 咔嗒！向敌方打出空包弹，敌方趁机 +15 能量！',
+          'BLANK',
+          this.currentTick,
+          'KEEP',
+        );
+      }
+      return;
+    }
+
+    if (action === 'SHOOT_SELF') {
+      const res = this.roulette.pullTrigger(this.currentTick);
+      if (!res.ok || !res.shell) return;
+      const isSawed = res.sawedOff === true;
+      if (res.shell === 'BLANK') {
+        const gain = isSawed ? ROULETTE_SELF_BLANK_SAWED_ENERGY : ROULETTE_SELF_BLANK_ENERGY;
+        this.playerDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.playerDeployEnergy + gain);
+        this.playerOverheatStacks = 0;
+        this.playerOverheatExpiresTick = 0;
+        this.energyLockTicks = 0;
+        for (const ally of this.entities) {
+          if (
+            ally.layer !== 'BATTLEFIELD' ||
+            ally.lifecycle !== 'ALIVE' ||
+            ally.faction !== 'PLAYER'
+          ) {
+            continue;
+          }
+          this.ruleContext.applyStatus(ally.entityId, {
+            type: 'BUFF_HASTE',
+            sourceEntityId: null,
+            expiresTick: this.currentTick + ROULETTE_SELF_BLANK_HASTE_TICKS,
+            value: 15000,
+            stacks: 1,
+          });
+        }
+        this.vignetteFlashColor = 'CYAN';
+        this.vignetteFlashUntilTick = this.currentTick + 14;
+        this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
+        this.ruleContext.emitVisualCue({
+          type: 'ROULETTE_BLANK',
+          pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y },
+          durationTicks: 22,
+        });
+        this.ruleContext.emitVisualCue({
+          type: 'ENERGY_REFUND',
+          pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y - 260 },
+          text: `⚡ 赌命成功 +${gain}！`,
+          durationTicks: 30,
+        });
+        this.ruleContext.emitVisualCue({
+          type: 'COUNTER_BANNER',
+          text: `【空包赌命成功！+${gain} 能量 · 全军狂暴 · 零过热！】`,
+          durationTicks: 46,
+        });
+        this.counterBannerPriorityUntilTick = Math.max(
+          this.counterBannerPriorityUntilTick,
+          this.currentTick + 20,
+        );
+        this.roulette.recordOutcome(
+          `✨ 空包赌命大成功！获 +${gain} 能量 · 清零过热/锁能 · 全军狂暴 4s！`,
+          'JACKPOT',
+          this.currentTick,
+          'INC',
+        );
+      } else {
+        const selfDmg = isSawed ? ROULETTE_SELF_LIVE_SAWED_DMG : ROULETTE_SELF_LIVE_DMG;
+        this.applyBaseDamage('PLAYER', selfDmg);
+        if (this.playerBaseHp <= 0) {
+          this.recentDeathCauses.push('俄罗斯轮盘走火自裁');
+          if (this.recentDeathCauses.length > 8) {
+            this.recentDeathCauses.shift();
+          }
+        }
+        const firstScam = this.scamController
+          .getActiveScams()
+          .find((scam) => scam.type !== 'UI_HIDDEN_AVATAR');
+        if (firstScam) {
+          this.scamController.removeByType(firstScam.type);
+        }
+        this.screenShakeUntilTick = Math.max(this.screenShakeUntilTick, this.currentTick + 14);
+        this.vignetteFlashColor = 'CRIMSON';
+        this.vignetteFlashUntilTick = this.currentTick + 16;
+        this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
+        this.ruleContext.emitVisualCue({
+          type: 'ROULETTE_LIVE',
+          pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y },
+          text: isSawed ? 'SAWED' : 'LIVE',
+          durationTicks: 24,
+        });
+        this.ruleContext.emitVisualCue({
+          type: 'COUNTER_BANNER',
+          text: `【俄罗斯轮盘走火！我方基地自损 -${selfDmg} HP！】`,
+          durationTicks: 46,
+        });
+        this.counterBannerPriorityUntilTick = Math.max(
+          this.counterBannerPriorityUntilTick,
+          this.currentTick + 20,
+        );
+        this.roulette.recordOutcome(
+          firstScam
+            ? `💀 走火自损 -${selfDmg} HP！（顺手轰碎了 1 条 UI 诈骗…）`
+            : `💀 走火自损 -${selfDmg} HP！连胜已归零！`,
+          'DANGER',
+          this.currentTick,
+          'RESET',
+        );
+      }
     }
   }
 
@@ -3760,7 +4035,11 @@ export class BattleEngine {
             cue.text.includes('公证生效') ||
             cue.text.includes('红笔划掉') ||
             cue.text.includes('化身全破') ||
-            cue.text.includes('调频雷达显形');
+            cue.text.includes('调频雷达显形') ||
+            cue.text.includes('恶魔左轮') ||
+            cue.text.includes('双倍锯管') ||
+            cue.text.includes('空包赌命') ||
+            cue.text.includes('俄罗斯轮盘走火');
 
           const sourceEntity =
             cue.entityId !== undefined ? engine.getEntity(cue.entityId) : null;

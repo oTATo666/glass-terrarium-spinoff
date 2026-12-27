@@ -349,6 +349,14 @@ export class WebCanvasRenderer implements IRendererBridge {
         soundSynth.playGlassShatter();
       } else if (cue.type === 'REDACTION_SLASH') {
         soundSynth.playRedactionSlash();
+      } else if (cue.type === 'ROULETTE_LIVE') {
+        soundSynth.playRevolverBoom(cue.text === 'SAWED');
+      } else if (cue.type === 'ROULETTE_BLANK') {
+        soundSynth.playRevolverDryClick();
+      } else if (cue.type === 'ROULETTE_SPIN') {
+        soundSynth.playRevolverSpin();
+      } else if (cue.type === 'ROULETTE_PEEK') {
+        soundSynth.playRevolverPeek();
       } else if (cue.type === 'COUNTER_BANNER') {
         if (tick - this.lastComboTick <= 80) {
           this.comboCounter += 1;
@@ -428,6 +436,10 @@ export class WebCanvasRenderer implements IRendererBridge {
         this.vfxPool.spawnCounterShockwave(STAGE_WIDTH / 2, STAGE_HEIGHT * 0.44, '#ffd166');
       } else if (cue.type === 'BASE_PULSE') {
         this.vfxPool.spawnCounterShockwave(cx, cy, '#ff4d6d');
+      } else if (cue.type === 'ROULETTE_LIVE') {
+        this.vfxPool.spawnMuzzleBlast(cx, cy, true, cue.text === 'SAWED');
+      } else if (cue.type === 'ROULETTE_BLANK') {
+        this.vfxPool.spawnMuzzleBlast(cx, cy, false, false);
       }
     }
   }
@@ -511,7 +523,12 @@ export class WebCanvasRenderer implements IRendererBridge {
         if (cue.type === 'BASE_PULSE' && cue.text) {
           textCues.push(cue);
         }
-      } else if (cue.type === 'REDACTION_SLASH') {
+      } else if (
+        cue.type === 'REDACTION_SLASH' ||
+        cue.type === 'ROULETTE_LIVE' ||
+        cue.type === 'ROULETTE_SPIN' ||
+        cue.type === 'ROULETTE_PEEK'
+      ) {
         continue;
       } else if (cue.text) {
         textCues.push(cue);
@@ -532,6 +549,54 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.strokeStyle = `rgba(255, 209, 102, ${(0.22 * hitStopTicks).toFixed(2)})`;
       ctx.lineWidth = 22;
       ctx.strokeRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+      ctx.restore();
+    }
+
+    // 10) 恶魔左轮屏幕边缘晕影闪光（零 ctx.filter / 零 shadowBlur）
+    const vignetteTicks = snapshot.hud.vignetteFlashTicks ?? 0;
+    const vignetteColor = snapshot.hud.vignetteFlashColor ?? null;
+    if (vignetteTicks > 0 && vignetteColor) {
+      const alpha = Math.min(0.68, (vignetteTicks / 16) * 0.62);
+      const rgb =
+        vignetteColor === 'CRIMSON'
+          ? '255, 46, 85'
+          : vignetteColor === 'CYAN'
+            ? '98, 230, 216'
+            : '255, 209, 102';
+      ctx.save();
+      const grad = ctx.createRadialGradient(
+        STAGE_WIDTH / 2,
+        STAGE_HEIGHT / 2,
+        STAGE_WIDTH * 0.34,
+        STAGE_WIDTH / 2,
+        STAGE_HEIGHT / 2,
+        STAGE_HEIGHT * 0.62,
+      );
+      grad.addColorStop(0, `rgba(${rgb}, 0)`);
+      grad.addColorStop(1, `rgba(${rgb}, ${alpha.toFixed(2)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+      ctx.restore();
+    }
+
+    // 11) 恶魔连赌徽章（≥2 连胜在左上净空区显示）
+    const streak = snapshot.hud.roulette?.streakCount ?? 0;
+    if (streak >= 2) {
+      ctx.save();
+      const bx = 18;
+      const by = 296;
+      const bw = 186;
+      const bh = 32;
+      ctx.fillStyle = 'rgba(26, 12, 34, 0.92)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.font = `bold 17px ${PIXEL_FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = C.gold;
+      ctx.fillText(`🔥 恶魔连赌 ×${streak}`, bx + bw / 2, by + bh / 2 + 1);
       ctx.restore();
     }
 

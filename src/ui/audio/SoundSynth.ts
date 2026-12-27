@@ -217,6 +217,103 @@ export class SoundSynth {
     harm.stop(now + 0.23);
   }
 
+  /** 9) 恶魔左轮转轮洗膛咔哒声（6 段金属棘轮） */
+  playRevolverSpin(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 6; i += 1) {
+      const start = now + i * 0.026;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      const freq = 1900 + i * 160;
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.55, start + 0.018);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(freq, start);
+      filter.Q.setValueAtTime(6, start);
+      gain.gain.setValueAtTime(0.065, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.022);
+      osc.connect(filter).connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.025);
+    }
+  }
+
+  /** 10) 恶魔左轮空包弹撞针咔嗒声 */
+  playRevolverDryClick(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(3600, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.032);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+    this.playNoiseBurst(ctx, now, 0.024, 3400, 0.09);
+  }
+
+  /** 11) 恶魔左轮实弹爆鸣（锯短枪管更厚重） */
+  playRevolverBoom(sawedOff = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(sawedOff ? 165 : 145, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + (sawedOff ? 0.28 : 0.21));
+    subGain.gain.setValueAtTime(sawedOff ? 0.3 : 0.22, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + (sawedOff ? 0.32 : 0.24));
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + (sawedOff ? 0.34 : 0.25));
+
+    const source = ctx.createBufferSource();
+    const buffer = this.ensureNoiseBuffer(ctx);
+    if (!buffer) return;
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(sawedOff ? 1100 : 1400, now);
+    filter.Q.setValueAtTime(1.2, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(sawedOff ? 0.26 : 0.19, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + (sawedOff ? 0.24 : 0.18));
+    source.connect(filter).connect(nGain).connect(ctx.destination);
+    source.start(now);
+    source.stop(now + (sawedOff ? 0.25 : 0.19));
+  }
+
+  /** 12) 恶魔左轮放大镜偷看清脆提示音 */
+  playRevolverPeek(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const [freq, delay] of [
+      [1320, 0],
+      [1980, 0.055],
+    ] as const) {
+      const start = now + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.08, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.19);
+    }
+  }
+
   private ready(): AudioContext | null {
     if (this.muted) return null;
     const ctx = this.ensureContext();
