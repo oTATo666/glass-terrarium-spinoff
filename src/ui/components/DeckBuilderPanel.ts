@@ -1,6 +1,7 @@
 import type { DeckBuilderViewModel, MetaUiCommand, UnitConfig, UnitId } from '@/types';
 import { validateDeck } from '@/data/deckValidation';
-import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C, createPixelIconCanvas } from './pixelCanvas';
+import { createCharacterPortraitCanvas } from '../art';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export interface DeckBuilderPanelOptions {
   readonly onCommand: (cmd: MetaUiCommand) => void;
@@ -133,10 +134,9 @@ export class DeckBuilderPanel {
       if (unit.draftWeight <= 0) continue;
       const isSelected = selected.has(unit.id);
       const isUnlocked = unlocked.has(unit.id);
-      const spriteId = unit.spriteId ?? unit.id;
-      const icon = createPixelIconCanvas(spriteId, 2);
+      const icon = createCharacterPortraitCanvas(unit.spriteId ?? unit.id, 34);
       if (!isUnlocked) {
-        icon.style.filter = 'grayscale(1) brightness(0.35) opacity(0.72)';
+        icon.style.opacity = '0.32';
       }
 
       const tile = createEl(

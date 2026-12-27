@@ -1,4 +1,5 @@
 import type { MetaUiCommand, CompendiumViewModel } from '@/types';
+import { createCharacterPortraitCanvas } from '../art';
 import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C, createPixelIconCanvas } from './pixelCanvas';
 
 export interface AnomalyCompendiumOptions {
@@ -168,8 +169,7 @@ export class AnomalyCompendium {
       this.countEl.textContent = `兵种 ${units.length} 条 · 已解锁 ${unlockedCount} / ${units.length} · 点击条目查看机制`;
       for (const unit of units) {
         const isUnlocked = unlocked.has(unit.id);
-        const spriteId = unit.spriteId ?? unit.id;
-        const icon = createPixelIconCanvas(spriteId, 2);
+        const icon = createCharacterPortraitCanvas(unit.spriteId ?? unit.id, 34);
         if (!isUnlocked) lockedFilterIcon(icon);
         const card = this.createEntryCard('UNIT', unit.id, unit.name, `${unit.role} · 费用 ${unit.deployCost ?? 0}`, icon, isUnlocked, [
           `机制：${unit.mechanismSummary}`,

@@ -1,6 +1,7 @@
 import type { PlayerProfileState } from '@/types';
 import { UNIT_CONFIG_MAP } from '@/data';
-import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C, createPixelIconCanvas } from './pixelCanvas';
+import { createCharacterPortraitCanvas } from '../art';
+import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export type TerminalAction =
   | { readonly type: 'START_SCENARIO'; readonly scenario: string }
@@ -195,9 +196,7 @@ export class ArchiveTerminalSplash {
         'div',
         `display:flex;align-items:center;gap:4px;padding:2px 5px;background:${C.bgMid};border:1px solid ${C.goldDim};font-size:9px;color:${C.text};`,
       );
-      const icon = createPixelIconCanvas(cfg?.spriteId ?? unitId, 1);
-      icon.style.width = '20px';
-      icon.style.height = '20px';
+      const icon = createCharacterPortraitCanvas(cfg?.spriteId ?? unitId, 22);
       chip.append(icon, createEl('span', '', cfg?.name ?? unitId));
       this.deckRowEl.append(chip);
     }

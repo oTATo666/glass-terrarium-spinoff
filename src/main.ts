@@ -275,6 +275,8 @@ if (canvas && hudRoot) {
       }
       if (stepped) {
         renderAndSync();
+      } else {
+        renderer.renderVisualFrame(clampedDelta);
       }
     }
 

@@ -123,7 +123,7 @@ function createSidePanel(kind: 'enemy' | 'player'): SidePanelRefs {
 
   const root = createEl(
     'div',
-    `position:relative;flex:1;min-width:0;box-sizing:border-box;padding:5px 7px 5px;background:linear-gradient(180deg,rgba(28,22,56,0.92) 0%,rgba(14,11,30,0.94) 100%);backdrop-filter:blur(6px);border:1.5px solid ${accent};box-shadow:inset 0 0 0 1px rgba(255,209,102,0.28),0 2px 10px rgba(0,0,0,0.55);pointer-events:none;`,
+    `position:relative;flex:1;min-width:0;box-sizing:border-box;padding:5px 7px 5px;background:linear-gradient(180deg,rgba(32,24,62,0.94) 0%,rgba(14,10,30,0.96) 100%);border:1.5px solid ${accent};box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),inset 0 0 0 1px rgba(255,209,102,0.28),0 4px 14px rgba(0,0,0,0.62);pointer-events:none;`,
   );
   root.className = isEnemy ? 'hud-side hud-side--enemy' : 'hud-side hud-side--player';
 
@@ -504,7 +504,7 @@ export class PortraitHud {
     // 暗调琉璃 3 段 Boss 血条面板（P1 | P2 | P3 + 幕间返场倒计时条）
     this.bossPanelEl = createEl(
       'div',
-      `position:absolute;left:5%;right:5%;top:174px;display:none;box-sizing:border-box;padding:6px 8px;background:linear-gradient(180deg,rgba(32,16,44,0.94) 0%,rgba(14,8,26,0.95) 100%);backdrop-filter:blur(6px);border:1.5px solid ${C.crimson};box-shadow:inset 0 0 0 1px rgba(255,209,102,0.34),0 4px 16px rgba(0,0,0,0.68);z-index:10;`,
+      `position:absolute;left:5%;right:5%;top:174px;display:none;box-sizing:border-box;padding:6px 8px;background:linear-gradient(180deg,rgba(38,18,52,0.96) 0%,rgba(15,8,28,0.97) 100%);border:1.5px solid ${C.crimson};box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),inset 0 0 0 1px rgba(255,209,102,0.34),0 6px 18px rgba(0,0,0,0.72);z-index:10;`,
     );
     const bossTopRow = createEl('div', 'display:flex;align-items:center;justify-content:space-between;gap:6px;');
     this.bossNameEl = createEl(

@@ -4,6 +4,11 @@
  * 零 DOM 外部资源依赖、零原生随机/时间。
  */
 
+import {
+  SPRITE_CANVAS_SIZE,
+  getCachedCharacterSprite,
+  getCachedPortraitCanvas,
+} from './CharacterSpriteCache';
 import { drawPhase2CharacterArt } from './Phase2CharacterArt';
 
 const INK = '#090612';
@@ -990,42 +995,12 @@ function drawUnknownUnit(ctx: CanvasRenderingContext2D): void {
   ctx.fillText('?', 0, 1);
 }
 
-/**
- * 在指定 Canvas 2D 上下文绘制精致 2D 粗描边怪谈兵种。
- */
-export function drawCharacterArt(
+function drawCharacterArtRaw(
   ctx: CanvasRenderingContext2D,
   unitId: string,
-  cx: number,
-  cy: number,
-  options: CharacterDrawOptions = {},
+  tick: number,
+  isReviving: boolean,
 ): void {
-  const scale = options.scale ?? 1;
-  const tick = options.tick ?? 0;
-  const isMoving = options.isMoving === true;
-  const isHit = options.isHit === true;
-  const isReviving = options.isReviving === true;
-  const isAttacking = options.isAttacking === true;
-  const flipX = options.flipX === true;
-
-  const breatheY = Math.sin(tick * 0.14) * 1.4;
-  const walkBob = isMoving ? Math.abs(Math.sin(tick * 0.35)) * -4.2 : 0;
-  const walkTilt = isMoving ? Math.sin(tick * 0.35) * 0.08 : 0;
-  const atkTilt = isAttacking ? 0.22 : 0;
-
-  ctx.save();
-  ctx.translate(cx, cy);
-  if (options.alpha !== undefined) ctx.globalAlpha = options.alpha;
-  drawGroundShadow(ctx, 22 * scale, 7 * scale, 22 * scale);
-
-  ctx.translate(0, (breatheY + walkBob) * scale);
-  ctx.scale((flipX ? -1 : 1) * scale, scale);
-  ctx.rotate(walkTilt + atkTilt);
-
-  if (isHit) {
-    ctx.filter = 'brightness(2.2) saturate(0.2)';
-  }
-
   switch (unitId) {
     case 'A01':
       drawA01TrafficHunter(ctx, tick);
@@ -1069,20 +1044,75 @@ export function drawCharacterArt(
       }
       break;
   }
+}
+
+/**
+ * 在指定 Canvas 2D 上下文绘制精致 2D 粗描边怪谈兵种。
+ * 使用 4 相位离屏精灵缓存 + 预烘焙受击剪影 + 连续挤压拉伸动画，零 ctx.filter 开销。
+ */
+export function drawCharacterArt(
+  ctx: CanvasRenderingContext2D,
+  unitId: string,
+  cx: number,
+  cy: number,
+  options: CharacterDrawOptions = {},
+): void {
+  const scale = options.scale ?? 1;
+  const tick = options.tick ?? 0;
+  const isMoving = options.isMoving === true;
+  const isHit = options.isHit === true;
+  const isReviving = options.isReviving === true;
+  const isAttacking = options.isAttacking === true;
+  const flipX = options.flipX === true;
+
+  const breatheY = Math.sin(tick * 0.14) * 1.4;
+  const breatheScaleY = 1 + Math.sin(tick * 0.14) * 0.025;
+  const walkBob = isMoving ? Math.abs(Math.sin(tick * 0.35)) * -4.2 : 0;
+  const walkTilt = isMoving ? Math.sin(tick * 0.35) * 0.08 : 0;
+  const atkTilt = isAttacking ? 0.2 : 0;
+  const atkThrustX = isAttacking ? (flipX ? -6 : 6) : 0;
+  const hitRecoilX = isHit ? (flipX ? 3.5 : -3.5) : 0;
+
+  const squashX = isAttacking ? 1.15 : isHit ? 0.92 : isMoving ? 1 + Math.sin(tick * 0.7) * 0.04 : 1;
+  const squashY = isAttacking
+    ? 0.87
+    : isHit
+      ? 1.08
+      : isMoving
+        ? 1 - Math.sin(tick * 0.7) * 0.04
+        : breatheScaleY;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (options.alpha !== undefined) ctx.globalAlpha = options.alpha;
+  drawGroundShadow(ctx, 22 * scale, 7 * scale, 22 * scale);
+
+  ctx.translate((atkThrustX + hitRecoilX) * scale, (breatheY + walkBob) * scale);
+  ctx.scale((flipX ? -1 : 1) * scale * squashX, scale * squashY);
+  ctx.rotate(walkTilt + atkTilt);
+
+  const cached = getCachedCharacterSprite(unitId, tick, isReviving, drawCharacterArtRaw);
+  if (cached) {
+    const drawSize = SPRITE_CANVAS_SIZE / 2;
+    const half = drawSize / 2;
+    ctx.drawImage(isHit ? cached.hitCanvas : cached.normalCanvas, -half, -half, drawSize, drawSize);
+  } else {
+    drawCharacterArtRaw(ctx, unitId, tick, isReviving);
+  }
 
   ctx.restore();
 }
 
-const SERIES_BG: Readonly<Record<string, readonly [string, string]>> = {
-  A: ['#102d3b', '#0a1426'],
-  B: ['#2b1946', '#110a24'],
-  C: ['#10352d', '#091821'],
-  D: ['#441f18', '#1a0c18'],
-  E: ['#3f3012', '#171122'],
+const SERIES_BG: Readonly<Record<string, readonly [string, string, string]>> = {
+  A: ['#16465c', '#091526', '#62e6d8'],
+  B: ['#3e2168', '#110924', '#b492ff'],
+  C: ['#144c3f', '#091922', '#6ef0c5'],
+  D: ['#5c261c', '#1c0b16', '#ff7a59'],
+  E: ['#543e14', '#181024', '#ffd166'],
 };
 
 /**
- * 创建 2× HiDPI 高清角色半身特写 <canvas>（供精绘卡牌槽与波次预览使用）。
+ * 创建 2× HiDPI 高清角色半身特写 <canvas>（演播室逆光 + 斜向玻璃反光 + 暗金角标，自动缓存）。
  */
 export function createCharacterPortraitCanvas(
   unitId: string,
@@ -1090,38 +1120,89 @@ export function createCharacterPortraitCanvas(
   tick = 0,
 ): HTMLCanvasElement {
   const safeSize = Math.max(16, Math.floor(displaySize));
-  const canvas = document.createElement('canvas');
-  canvas.width = safeSize * 2;
-  canvas.height = safeSize * 2;
+  const pixelSize = safeSize * 2;
+  const seriesKey = unitId.startsWith('BOSS_') ? 'E' : unitId.charAt(0);
+  const [cTop, cBot, accent] = SERIES_BG[seriesKey] ?? ['#2a2050', '#090612', '#ffd166'];
+  const phaseBucket = Math.floor(tick / 4) % 4;
+
+  const canvas = getCachedPortraitCanvas(
+    `portrait|${unitId}|${phaseBucket}`,
+    pixelSize,
+    pixelSize,
+    (_src, ctx) => {
+      // 演播室径向逆光背景
+      const bg = ctx.createRadialGradient(
+        safeSize,
+        safeSize * 0.68,
+        4,
+        safeSize,
+        safeSize,
+        safeSize * 1.24,
+      );
+      bg.addColorStop(0, cTop);
+      bg.addColorStop(0.62, '#140f2a');
+      bg.addColorStop(1, cBot);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, pixelSize, pixelSize);
+
+      // 柔和轮廓环衬托角色层次
+      ctx.save();
+      ctx.strokeStyle = `${accent}44`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(safeSize, safeSize * 0.96, safeSize * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // 角色居中放大特写
+      const artScale = (safeSize / 44) * 1.28;
+      drawCharacterArt(ctx, unitId, safeSize, safeSize * 1.08, {
+        scale: artScale,
+        tick: phaseBucket * 4,
+      });
+
+      // 斜向玻璃反光层
+      ctx.save();
+      const sheen = ctx.createLinearGradient(0, 0, pixelSize * 0.85, pixelSize * 0.85);
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.20)');
+      sheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.04)');
+      sheen.addColorStop(0.42, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheen;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(pixelSize * 0.66, 0);
+      ctx.lineTo(pixelSize * 0.16, pixelSize);
+      ctx.lineTo(0, pixelSize);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 精致暗金四角微标记
+      const mark = Math.max(4, Math.round(safeSize * 0.16));
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.62)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(2, mark);
+      ctx.lineTo(2, 2);
+      ctx.lineTo(mark, 2);
+      ctx.moveTo(pixelSize - mark, 2);
+      ctx.lineTo(pixelSize - 2, 2);
+      ctx.lineTo(pixelSize - 2, mark);
+      ctx.moveTo(2, pixelSize - mark);
+      ctx.lineTo(2, pixelSize - 2);
+      ctx.lineTo(mark, pixelSize - 2);
+      ctx.moveTo(pixelSize - mark, pixelSize - 2);
+      ctx.lineTo(pixelSize - 2, pixelSize - 2);
+      ctx.lineTo(pixelSize - 2, pixelSize - mark);
+      ctx.stroke();
+      ctx.restore();
+    },
+  );
+
   canvas.style.width = `${safeSize}px`;
   canvas.style.height = `${safeSize}px`;
   canvas.style.display = 'block';
   canvas.style.flex = 'none';
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  const seriesKey = unitId.startsWith('BOSS_') ? 'E' : unitId.charAt(0);
-  const [cTop, cBot] = SERIES_BG[seriesKey] ?? ['#1d1838', '#090612'];
-  const bg = ctx.createRadialGradient(
-    safeSize,
-    safeSize * 0.72,
-    4,
-    safeSize,
-    safeSize,
-    safeSize * 1.2,
-  );
-  bg.addColorStop(0, cTop);
-  bg.addColorStop(1, cBot);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // 角色居中放大特写
-  const artScale = (safeSize / 44) * 1.28;
-  drawCharacterArt(ctx, unitId, safeSize, safeSize * 1.08, {
-    scale: artScale,
-    tick,
-  });
-
   return canvas;
 }

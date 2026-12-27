@@ -203,9 +203,16 @@ export class DraftCardTray {
     const theme = SERIES_FRAME_COLORS[series] ?? SERIES_FRAME_COLORS.E;
     const root = createEl(
       'div',
-      `position:absolute;left:50%;top:78%;width:29%;min-height:116px;transform:translate(-50%,-50%);box-sizing:border-box;padding:5px 5px 5px;border-radius:4px;background:${theme.bg};border:2px solid ${theme.border};box-shadow:inset 0 0 0 1px rgba(255,209,102,0.32),0 0 12px ${theme.glow},2px 3px 0 ${C.bgDeep};color:${C.text};pointer-events:auto;cursor:pointer;overflow:hidden;transition:left 0.16s linear,top 0.16s linear,border-color 0.12s linear,opacity 0.12s linear;z-index:4;font-family:inherit;`,
+      `position:absolute;left:50%;top:78%;width:29%;min-height:116px;transform:translate(-50%,-50%);box-sizing:border-box;padding:6px 5px 5px;border-radius:5px;background:${theme.bg};border:1.5px solid ${theme.border};box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),inset 0 0 0 1px rgba(255,209,102,0.3),0 0 12px ${theme.glow},2px 3px 0 ${C.bgDeep};color:${C.text};pointer-events:auto;cursor:pointer;overflow:hidden;z-index:4;font-family:inherit;`,
     );
     root.className = 'draft-card';
+
+    // 顶部系列能量色条
+    const seriesBar = createEl(
+      'div',
+      `position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,transparent 0%,${theme.border} 30%,#fff4cc 50%,${theme.border} 70%,transparent 100%);pointer-events:none;`,
+    );
+    root.append(seriesBar);
 
     // 顶部：角色半身精绘特写 + 发光宝石能量费用角标
     const portraitRow = createEl('div', 'position:relative;display:flex;justify-content:center;');
@@ -393,8 +400,7 @@ export class DraftCardTray {
     else if (insufficient) borderColor = DISABLED_BORDER;
     node.root.style.borderColor = borderColor;
     node.root.style.zIndex = isRunaway ? '8' : '4';
-    node.root.style.opacity = insufficient ? '0.58' : '1';
-    node.root.style.filter = insufficient ? 'grayscale(0.75) brightness(0.82)' : 'none';
+    node.root.style.opacity = insufficient ? '0.52' : '1';
     node.root.style.cursor = insufficient ? 'not-allowed' : 'pointer';
     node.root.classList.toggle('draft-card--ready', !insufficient && !blackedOut);
 

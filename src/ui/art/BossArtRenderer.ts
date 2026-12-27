@@ -359,14 +359,13 @@ export function drawBossArt(
   const scale = options.scale ?? 1;
   const tick = options.tick ?? 0;
 
+  const isHit = options.isHit === true;
+  const hitJitterX = isHit ? (tick % 2 === 0 ? -3 : 3) : 0;
+
   ctx.save();
-  ctx.translate(cx, cy + Math.sin(tick * 0.09) * 5);
+  ctx.translate(cx + hitJitterX, cy + Math.sin(tick * 0.09) * 5);
   if (options.alpha !== undefined) ctx.globalAlpha = options.alpha;
   ctx.scale(scale, scale);
-
-  if (options.isHit) {
-    ctx.filter = 'brightness(2) saturate(0.25)';
-  }
 
   if (!drawPhase2BossArt(ctx, bossId, phaseIndex, tick)) {
     if (bossId === 'BOSS_LANDLADY') {
@@ -374,6 +373,20 @@ export function drawBossArt(
     } else {
       drawHive(ctx, phaseIndex, tick);
     }
+  }
+
+  if (isHit) {
+    // 无 ctx.filter 轻量受击闪光：叠加金白脉冲避免 GPU 管线停顿
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.42;
+    const hitGlow = ctx.createRadialGradient(0, -10, 6, 0, -10, 96);
+    hitGlow.addColorStop(0, 'rgba(255, 250, 224, 0.95)');
+    hitGlow.addColorStop(0.45, 'rgba(255, 209, 102, 0.52)');
+    hitGlow.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.fillStyle = hitGlow;
+    ctx.beginPath();
+    ctx.arc(0, -10, 96, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();

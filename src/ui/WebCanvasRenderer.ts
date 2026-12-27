@@ -23,6 +23,7 @@ import {
 import { ENEMY_BASE_POS, PLAYER_BASE_POS } from '@/core';
 import { drawBossArt, drawBossDomeSilhouette, drawCharacterArt } from './art';
 import { soundSynth } from './audio';
+import { VfxPool } from './vfx';
 import {
   DraftCardTray,
   PIXEL_FONT_FAMILY,
@@ -143,10 +144,19 @@ export class WebCanvasRenderer implements IRendererBridge {
   private dragPreview: DragDropPreview | null = null;
   private openMetaHandler: ((target: PortraitMetaTarget) => void) | null = null;
   private lastProcessedCueId = 0;
+  private lastVfxCueId = 0;
   private comboCounter = 0;
   private lastComboTick = -999;
   private prevFakeAdActive = false;
   private prevBossCutinText: string | null = null;
+  private readonly vfxPool = new VfxPool();
+  private readonly prevEntityMap = new Map<
+    number,
+    { x: number; y: number; isPlayer: boolean; attackTicks: number; isBoss: boolean }
+  >();
+  private backdropNormalCanvas: HTMLCanvasElement | null = null;
+  private backdropIntermissionCanvas: HTMLCanvasElement | null = null;
+  private visualTickOffset = 0;
 
   private hud: PortraitHud | null = null;
   private draftTray: DraftCardTray | null = null;
@@ -269,14 +279,29 @@ export class WebCanvasRenderer implements IRendererBridge {
 
   render(snapshot: RenderSnapshot): void {
     this.latestSnapshot = snapshot;
+    this.visualTickOffset = 0;
     this.ctx.imageSmoothingEnabled = true;
     this.processAudioCues(snapshot);
-    this.drawBattlefield(snapshot);
+    this.ingestVfxEvents(snapshot);
+    this.drawBattlefield(snapshot, snapshot.tick);
 
     this.hud?.render(snapshot.hud);
     this.draftTray?.render(snapshot.hud);
     this.scamOverlay?.render(snapshot.tick, snapshot.hud.activeScams);
     this.settlementModal?.render(snapshot.settlement, snapshot.tick);
+  }
+
+  /**
+   * 60fps 纯 Canvas 视觉重绘入口：
+   * 推进零 GC VFX 粒子池与环境光效相位，零 DOM 读写，绝不干扰 20Hz 逻辑确定性。
+   */
+  renderVisualFrame(dtMs: number): void {
+    if (!this.latestSnapshot) return;
+    const clampedMs = Math.max(0, Math.min(50, dtMs));
+    this.vfxPool.step(clampedMs / 16.67);
+    this.visualTickOffset = Math.min(1.2, this.visualTickOffset + clampedMs / 50);
+    const smoothTick = this.latestSnapshot.tick + this.visualTickOffset;
+    this.drawBattlefield(this.latestSnapshot, smoothTick);
   }
 
   unmount(): void {
@@ -336,7 +361,78 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
   }
 
-  private drawBattlefield(snapshot: RenderSnapshot): void {
+  private ingestVfxEvents(snapshot: RenderSnapshot): void {
+    const tick = snapshot.tick;
+    if (tick === 0) {
+      this.lastVfxCueId = 0;
+      this.prevEntityMap.clear();
+      this.vfxPool.reset(20261226);
+      return;
+    }
+
+    const currentIds = new Set<number>();
+    for (const entity of snapshot.entities) {
+      if (entity.layer !== 'BATTLEFIELD') continue;
+      currentIds.add(entity.entityId);
+      const cx = entity.pos.x / COORD_SCALE;
+      const cy = entity.pos.y / COORD_SCALE;
+      const isPlayer = entity.faction === 'PLAYER';
+      const isBoss = entity.unitId.startsWith('BOSS_');
+      const attackTicks = entity.attackAnimTicks ?? 0;
+      const prev = this.prevEntityMap.get(entity.entityId);
+
+      if (attackTicks > 0 && (!prev || prev.attackTicks === 0)) {
+        const isRanged =
+          entity.unitId === 'A01' ||
+          entity.unitId === 'A04' ||
+          entity.unitId === 'B05' ||
+          entity.unitId === 'C02' ||
+          entity.unitId === 'E02' ||
+          entity.unitId === 'E03';
+        const facingDir = entity.facingDir ?? (isPlayer ? 1 : -1);
+        this.vfxPool.spawnAttackSlash(
+          cx + (facingDir < 0 ? -16 : 16),
+          cy - 6,
+          facingDir,
+          isPlayer ? '#62e6d8' : '#ff5f82',
+          isRanged,
+        );
+      }
+
+      this.prevEntityMap.set(entity.entityId, { x: cx, y: cy, isPlayer, attackTicks, isBoss });
+    }
+
+    for (const [entityId, prev] of this.prevEntityMap) {
+      if (currentIds.has(entityId)) continue;
+      this.prevEntityMap.delete(entityId);
+      if (!prev.isBoss) {
+        this.vfxPool.spawnDeathBurst(prev.x, prev.y, prev.isPlayer);
+      }
+    }
+
+    for (const cue of snapshot.visualCues) {
+      if (cue.cueId <= this.lastVfxCueId) continue;
+      this.lastVfxCueId = cue.cueId;
+      const cx = cue.pos ? cue.pos.x / COORD_SCALE : STAGE_WIDTH / 2;
+      const cy = cue.pos ? cue.pos.y / COORD_SCALE : STAGE_HEIGHT * 0.44;
+      if (cue.type === 'HIT_FLASH') {
+        const isCrit = Boolean(cue.text && (cue.text.includes('暴') || cue.text.includes('!')));
+        this.vfxPool.spawnHitSparks(cx, cy - 8, isCrit ? '#ffd166' : '#ffe8a3', 7, isCrit);
+      } else if (cue.type === 'PLAYER_DROP') {
+        this.vfxPool.spawnDropBurst(cx, cy + 12, true);
+      } else if (cue.type === 'ENEMY_RIFT') {
+        this.vfxPool.spawnDropBurst(cx, cy + 10, false);
+      } else if (cue.type === 'GLASS_SHATTER') {
+        this.vfxPool.spawnGlassBurst(cx, cy);
+      } else if (cue.type === 'COUNTER_BANNER') {
+        this.vfxPool.spawnCounterShockwave(STAGE_WIDTH / 2, STAGE_HEIGHT * 0.44, '#ffd166');
+      } else if (cue.type === 'BASE_PULSE') {
+        this.vfxPool.spawnCounterShockwave(cx, cy, '#ff4d6d');
+      }
+    }
+  }
+
+  private drawBattlefield(snapshot: RenderSnapshot, visualTick = snapshot.tick): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
 
@@ -358,30 +454,30 @@ export class WebCanvasRenderer implements IRendererBridge {
       ctx.translate(shakeX, shakeY);
     }
 
-    // 1) 深邃午夜靛紫温室背景（含下移清晰可见的穹顶剪影）
-    this.drawGreenhouseBackdrop(snapshot);
+    // 1) 深邃午夜靛紫温室背景（离屏缓存背景 + 60fps 动态星阵/尘埃/穹顶剪影）
+    this.drawGreenhouseBackdrop(snapshot, visualTick);
 
     // 2) 嵌套悖论箱矛盾子房间 & 战场功能性地面区域
     if (snapshot.paradoxRooms && snapshot.paradoxRooms.length > 0) {
-      this.drawParadoxRooms(snapshot.paradoxRooms, snapshot.tick);
+      this.drawParadoxRooms(snapshot.paradoxRooms, visualTick);
     }
     for (const zone of snapshot.zones) {
-      this.drawZone(zone, snapshot.tick);
+      this.drawZone(zone, visualTick);
     }
 
     // 2b) 绝对数值体供能桩连线
     if (snapshot.powerPylons && snapshot.powerPylons.length > 0) {
-      this.drawPowerPylons(snapshot.powerPylons, snapshot.entities, snapshot.tick);
+      this.drawPowerPylons(snapshot.powerPylons, snapshot.entities, visualTick);
     }
 
     // 3) 拖拽空投实时落点光圈 + 兵种作用半径预览
     if (this.dragPreview) {
-      this.drawDragPreview(this.dragPreview, snapshot.tick);
+      this.drawDragPreview(this.dragPreview, visualTick);
     }
 
     // 4) 双方立体琉璃祭坛基地
-    this.drawGlassAltarBase('ENEMY', snapshot);
-    this.drawGlassAltarBase('PLAYER', snapshot);
+    this.drawGlassAltarBase('ENEMY', snapshot, visualTick);
+    this.drawGlassAltarBase('PLAYER', snapshot, visualTick);
 
     // 5) 战场 2D 精绘单位与 Boss（按 y 排序营造纵深）
     const fieldEntities = snapshot.entities
@@ -390,18 +486,18 @@ export class WebCanvasRenderer implements IRendererBridge {
       .sort((a, b) => a.pos.y - b.pos.y);
 
     for (const entity of fieldEntities) {
-      this.drawEntity(entity, snapshot.tick);
+      this.drawEntity(entity, visualTick);
     }
 
     // 6) Boss 幕间可点击穹顶裂隙弱点（破窗追击）
     const weakpoints = snapshot.hud.domeWeakpoints ?? [];
     for (const wp of weakpoints) {
       if (!wp.cracked) {
-        this.drawDomeWeakpoint(wp, snapshot.tick);
+        this.drawDomeWeakpoint(wp, visualTick);
       }
     }
 
-    // 7) 冲击波、空投/裂隙/碎玻璃特效 + 防重叠合并飘字队列
+    // 7) 冲击波、空投/裂隙/碎玻璃特效 + 零 GC VFX 对象池 + 防重叠合并飘字队列
     const textCues: VisualCueEvent[] = [];
     for (const cue of snapshot.visualCues) {
       if (cue.type === 'COUNTER_BANNER') continue;
@@ -421,6 +517,7 @@ export class WebCanvasRenderer implements IRendererBridge {
         textCues.push(cue);
       }
     }
+    this.vfxPool.render(ctx);
     this.drawMergedFloatingTexts(textCues, snapshot.tick);
 
     // 8) 红笔划掉斜向粗红墨水删除线特效
@@ -441,13 +538,20 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.restore();
   }
 
-  private drawGreenhouseBackdrop(snapshot: RenderSnapshot): void {
-    const ctx = this.ctx;
-    const tick = snapshot.tick;
-    const stageState = snapshot.hud.bossStageState;
-    const isBossIntermission = Boolean(
-      snapshot.hud.bossId && (stageState === 'RETREATING' || stageState === 'INTERMISSION'),
-    );
+  private getStaticBackdropCanvas(isBossIntermission: boolean): HTMLCanvasElement | null {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return null;
+    }
+    const existing = isBossIntermission
+      ? this.backdropIntermissionCanvas
+      : this.backdropNormalCanvas;
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = STAGE_WIDTH;
+    canvas.height = STAGE_HEIGHT;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
 
     const skyGrad = ctx.createLinearGradient(0, 0, 0, STAGE_HEIGHT);
     if (isBossIntermission) {
@@ -471,25 +575,6 @@ export class WebCanvasRenderer implements IRendererBridge {
     moonGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = moonGlow;
     ctx.fillRect(0, 0, STAGE_WIDTH, 720);
-
-    // 幕间撤退期间：下移至顶部 Boss 面板正下方开阔玻璃穹顶区（y≈310~390 无遮挡）
-    if (isBossIntermission && snapshot.hud.bossId) {
-      const backlight = ctx.createRadialGradient(STAGE_WIDTH / 2, 690, 40, STAGE_WIDTH / 2, 690, 360);
-      backlight.addColorStop(0, 'rgba(255, 46, 85, 0.28)');
-      backlight.addColorStop(0.5, 'rgba(109, 75, 214, 0.20)');
-      backlight.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = backlight;
-      ctx.fillRect(0, 320, STAGE_WIDTH, 720);
-
-      drawBossDomeSilhouette(
-        ctx,
-        snapshot.hud.bossId,
-        STAGE_WIDTH / 2,
-        690,
-        snapshot.hud.bossPhaseIndex ?? 1,
-        tick,
-      );
-    }
 
     // 哥特玻璃穹顶拱肋
     ctx.save();
@@ -548,24 +633,8 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
     ctx.restore();
 
-    // 中央炼金星阵 + 双色中线
+    // 双色中线
     const midY = (ENEMY_BASE_POS.y + PLAYER_BASE_POS.y) / (2 * COORD_SCALE);
-    ctx.save();
-    ctx.translate(STAGE_WIDTH / 2, midY);
-    ctx.scale(1, 0.44);
-    ctx.rotate(tick * 0.008);
-    ctx.strokeStyle = 'rgba(255, 209, 102, 0.20)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, 160, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(98, 230, 216, 0.18)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, 112, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 46, 85, 0.36)';
     ctx.lineWidth = 2;
@@ -581,11 +650,90 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.stroke();
     ctx.restore();
 
+    if (isBossIntermission) {
+      this.backdropIntermissionCanvas = canvas;
+    } else {
+      this.backdropNormalCanvas = canvas;
+    }
+    return canvas;
+  }
+
+  private drawGreenhouseBackdrop(snapshot: RenderSnapshot, tick: number): void {
+    const ctx = this.ctx;
+    const stageState = snapshot.hud.bossStageState;
+    const isBossIntermission = Boolean(
+      snapshot.hud.bossId && (stageState === 'RETREATING' || stageState === 'INTERMISSION'),
+    );
+
+    const staticBackdrop = this.getStaticBackdropCanvas(isBossIntermission);
+    if (staticBackdrop) {
+      ctx.drawImage(staticBackdrop, 0, 0);
+    }
+
+    // 幕间撤退期间：下移至顶部 Boss 面板正下方开阔玻璃穹顶区（y≈310~390 无遮挡）
+    if (isBossIntermission && snapshot.hud.bossId) {
+      const backlight = ctx.createRadialGradient(
+        STAGE_WIDTH / 2,
+        690,
+        40,
+        STAGE_WIDTH / 2,
+        690,
+        360,
+      );
+      backlight.addColorStop(0, 'rgba(255, 46, 85, 0.28)');
+      backlight.addColorStop(0.5, 'rgba(109, 75, 214, 0.20)');
+      backlight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = backlight;
+      ctx.fillRect(0, 320, STAGE_WIDTH, 720);
+
+      drawBossDomeSilhouette(
+        ctx,
+        snapshot.hud.bossId,
+        STAGE_WIDTH / 2,
+        690,
+        snapshot.hud.bossPhaseIndex ?? 1,
+        tick,
+      );
+    }
+
+    // 动态旋转中央炼金星阵
+    const midY = (ENEMY_BASE_POS.y + PLAYER_BASE_POS.y) / (2 * COORD_SCALE);
+    ctx.save();
+    ctx.translate(STAGE_WIDTH / 2, midY);
+    ctx.scale(1, 0.44);
+    ctx.rotate(tick * 0.01);
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.22)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 160, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(98, 230, 216, 0.20)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 112, 0, Math.PI * 2);
+    ctx.stroke();
+    // 炼金六芒星内接三角
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.14)';
+    ctx.lineWidth = 2;
+    for (let tri = 0; tri < 2; tri += 1) {
+      ctx.beginPath();
+      for (let v = 0; v < 3; v += 1) {
+        const a = (v * Math.PI * 2) / 3 + tri * Math.PI;
+        const px = Math.cos(a) * 144;
+        const py = Math.sin(a) * 144;
+        if (v === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    ctx.restore();
+
     // 确定性漂浮荧光尘埃
     ctx.save();
     for (const mote of MOTE_SEEDS) {
       const mx = mote.x + Math.sin(tick * 0.03 + mote.phase) * 14;
-      const my = ((mote.y - tick * mote.speed) % 1020 + 1020) % 1020 + 140;
+      const my = (((mote.y - tick * mote.speed) % 1020) + 1020) % 1020 + 140;
       const alpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(tick * 0.08 + mote.phase));
       ctx.fillStyle = `rgba(140, 245, 238, ${alpha.toFixed(2)})`;
       ctx.beginPath();
@@ -787,7 +935,11 @@ export class WebCanvasRenderer implements IRendererBridge {
     ctx.restore();
   }
 
-  private drawGlassAltarBase(side: 'PLAYER' | 'ENEMY', snapshot: RenderSnapshot): void {
+  private drawGlassAltarBase(
+    side: 'PLAYER' | 'ENEMY',
+    snapshot: RenderSnapshot,
+    visualTick = snapshot.tick,
+  ): void {
     const ctx = this.ctx;
     const pos = side === 'PLAYER' ? PLAYER_BASE_POS : ENEMY_BASE_POS;
     const cx = pos.x / COORD_SCALE;
@@ -799,7 +951,7 @@ export class WebCanvasRenderer implements IRendererBridge {
     const accentDeep = isPlayer ? '#104954' : '#5c1129';
     const pulseReady = sideHud.emergencyPulseReady === true;
     const pulseFlash = (sideHud.emergencyPulseFlashTicks ?? 0) > 0;
-    const floatY = Math.sin(snapshot.tick * 0.1 + (isPlayer ? 0 : Math.PI)) * 5;
+    const floatY = Math.sin(visualTick * 0.1 + (isPlayer ? 0 : Math.PI)) * 5;
 
     ctx.save();
     ctx.translate(cx, cy);
@@ -988,15 +1140,67 @@ export class WebCanvasRenderer implements IRendererBridge {
 
     const drawScale =
       entity.unitId === 'D01' ? 1.48 : entity.unitId === 'D01_MINION' ? 0.88 : 1.18;
+    const isElite = entity.stackCount > 1 || entity.unitId === 'D01';
+    const isReviving = entity.lifecycle === 'REVIVING';
+    const skillFlashTicks = entity.skillFlashTicks ?? 0;
 
+    // 双层透视阵营地面光环（青+金 / 绯红+紫）
     ctx.save();
     ctx.translate(cx, cy + 24 * drawScale);
-    ctx.scale(1, 0.36);
-    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.72)' : 'rgba(255, 46, 85, 0.72)';
-    ctx.lineWidth = 4;
+    ctx.scale(1, 0.38);
+    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.78)' : 'rgba(255, 46, 85, 0.78)';
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.arc(0, 0, 22 * drawScale, 0, Math.PI * 2);
+    ctx.arc(0, 0, 24 * drawScale, 0, Math.PI * 2);
     ctx.stroke();
+
+    ctx.strokeStyle = isPlayer ? 'rgba(255, 209, 102, 0.5)' : 'rgba(176, 120, 255, 0.52)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17 * drawScale, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 精英旋转四角星标
+    if (isElite) {
+      ctx.save();
+      ctx.rotate(tick * 0.06 * (isPlayer ? 1 : -1));
+      ctx.strokeStyle = isPlayer ? C.gold : '#c978ff';
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2;
+        const rIn = 23 * drawScale;
+        const rOut = 32 * drawScale;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+        ctx.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // REVIVING 旋转符文环
+    if (isReviving) {
+      ctx.save();
+      ctx.rotate(-tick * 0.14);
+      ctx.strokeStyle = C.purple;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 29 * drawScale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // skillFlashTicks 技能释放金色扩散环
+    if (skillFlashTicks > 0) {
+      const expand = 22 + (1 - Math.min(1, skillFlashTicks / 10)) * 28;
+      ctx.strokeStyle = `rgba(255, 209, 102, ${Math.min(0.95, skillFlashTicks * 0.12).toFixed(2)})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, expand * drawScale, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
 
     drawCharacterArt(ctx, entity.unitId, cx, cy, {
@@ -1004,10 +1208,10 @@ export class WebCanvasRenderer implements IRendererBridge {
       tick,
       isMoving: entity.isMoving === true,
       isHit,
-      isReviving: entity.lifecycle === 'REVIVING',
+      isReviving,
       isAttacking,
       flipX: entity.facingDir === -1,
-      alpha: entity.lifecycle === 'REVIVING' ? 0.65 : 1,
+      alpha: isReviving ? 0.65 : 1,
     });
 
     if (entity.isSoulAnchored) {
