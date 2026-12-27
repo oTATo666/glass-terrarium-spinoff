@@ -199,7 +199,7 @@
 
 ## 五、 Phase 2 外包任务看板与任务卡（全量内容扩充 · 已解冻）
 
-> **状态说明**：Phase 1（`DS-P1-*`）与 Phase 1.5（`DS-P15-*`）均已验收通过并合入基线；**本节 `DS-P2-01 ~ DS-P2-06` 为当前唯一待领取 `TODO` 工单，已全面按 Phase 1.5 的「1000 血 + 实时派兵 + 全员像素点阵 + 暗调蓝紫温室像素故障 UI」新标准翻新！**  
+> **状态说明**：Phase 1（`DS-P1-*`）、Phase 1.5（`DS-P15-*`）与 Phase 2（`DS-P2-01 ~ DS-P2-06`）全部外包工单均已验收通过并合入基线；当前进入主程 Phase 2 核心模块攻坚阶段。  
 > **契约冻结**：`src/types/` 已一次性冻结 Phase 2 全部新增契约（`ParadoxRoomState`、`PowerPylonState`、`SystemSlotEvaluation`、`NarrativeLogSummary` 扩展字段及 `HudViewModel.systemSlotEvaluations`/`bossMechanicHint`）。  
 > **权限红线**：严禁修改 `src/types/`、`src/core/`、`src/network/`、`src/ui/WebCanvasRenderer.ts`、`src/main.ts`、`index.html`、`scripts/`、`docs/ARCHITECTURE.md` 与工程配置；严禁使用 `Math.random()` / `Date.now()` / `new Date()` / `performance.now()` / `any`；UI 组件严禁使用 `innerHTML`。  
 > **数量账说明**：Phase 1 `PHASE1_UNITS` 共 **12 条** = **11 个可收集兵种**（`A01, A02, A05, B01, B04, C02, C03, C04, D01, D02, E02`）+ **1 个衍生小怪**（`D01_MINION`）。Phase 2 需补齐 **19 个可收集兵种**（12 个 DeepSeek 简单实现 + 7 个仅写静态配置、逻辑归属核心的高难兵种），凑齐完整 **30 个可收集兵种（`A01`~`E06`）+ 1 个衍生小怪 = 31 条总配置**；Boss 共 **8 个**（2 个 Phase 1 + 6 个 Phase 2）。
@@ -208,17 +208,17 @@
 
 | 任务 ID | 任务名称 | 负责目录 | 当前状态 | 依赖任务 |
 | :--- | :--- | :--- | :---: | :--- |
-| `DS-P2-01` | 全量 30 兵种与 8 大 Boss 静态配置表（1000 血 + 实时派兵口径） | `src/data/` | `TODO` | 无 |
-| `DS-P2-02` | Phase 2 全员 2D 粗描边精绘规范扩展与像素兼容点阵扩充（新增 19 兵种 + 6 Boss） | `src/data/`, `src/ui/art/`（规范对接） | `TODO` | `DS-P2-01` |
-| `DS-P2-03` | Phase 2 全部 12 个简单机制兵种行为实现 | `src/units/simple/` | `TODO` | `DS-P2-01` |
-| `DS-P2-04` | 8 大残缺系统文案完善与确定性基础效果触发器 | `src/data/` | `TODO` | 无 |
-| `DS-P2-05` | 像素故障风局外 UI（异常图鉴 / 卡组构筑 / 陈列室）与卡组校验 | `src/data/`, `src/ui/components/` | `TODO` | `DS-P2-01`, `DS-P2-02` |
-| `DS-P2-06` | Phase 2 全量像素、数据、12 简单兵种、8 系统与卡组测试套件 | `tests/` | `TODO` | `DS-P2-01` ~ `DS-P2-05` |
+| `DS-P2-01` | 全量 30 兵种与 8 大 Boss 静态配置表（1000 血 + 实时派兵口径） | `src/data/` | `DONE` | 无 |
+| `DS-P2-02` | Phase 2 全员 2D 粗描边精绘规范扩展与像素兼容点阵扩充（新增 19 兵种 + 6 Boss） | `src/data/`, `src/ui/art/`（规范对接） | `DONE` | `DS-P2-01` |
+| `DS-P2-03` | Phase 2 全部 12 个简单机制兵种行为实现 | `src/units/simple/` | `DONE` | `DS-P2-01` |
+| `DS-P2-04` | 8 大残缺系统文案完善与确定性基础效果触发器 | `src/data/` | `DONE` | 无 |
+| `DS-P2-05` | 像素故障风局外 UI（异常图鉴 / 卡组构筑 / 陈列室）与卡组校验 | `src/data/`, `src/ui/components/` | `DONE` | `DS-P2-01`, `DS-P2-02` |
+| `DS-P2-06` | Phase 2 全量像素、数据、12 简单兵种、8 系统与卡组测试套件 | `tests/` | `DONE` | `DS-P2-01` ~ `DS-P2-05` |
 
 ---
 
 ### 任务卡 `DS-P2-01`：全量 30 兵种与 8 大 Boss 静态配置表（1000 血 + 实时派兵口径）
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/units.ts`
   * `src/data/bosses.ts`
@@ -243,7 +243,7 @@
 ---
 
 ### 任务卡 `DS-P2-02`：Phase 2 全员 2D 粗描边精绘兼容与像素点阵扩充（新增 19 兵种 + 6 Boss，总计 46 组）
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：`src/data/pixelSprites.ts`（并预留 `src/ui/art/` 的 2D 粗描边矢量精绘挂载接口）
 * **必须遵守的接口名**：`PixelSpriteSpec`、`SpriteCategory`、`StaticSpriteId`（均从 `@/types` 导入）。
 * **严禁事项**：严禁使用 `Math.random()` / `Date.now()` / `any`；严禁破坏既有 21 组点阵；严禁留空白敷衍点阵或纯文字占位；严禁修改受保护目录。
@@ -259,7 +259,7 @@
 ---
 
 ### 任务卡 `DS-P2-03`：Phase 2 全部 12 个简单机制兵种行为实现
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/units/simple/A03_SystemHound.ts`
   * `src/units/simple/A04_SilenceArbiter.ts`
@@ -298,7 +298,7 @@
 ---
 
 ### 任务卡 `DS-P2-04`：8 大残缺系统文案完善与确定性基础效果触发器
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/systems.ts`
   * `src/data/systemEffects.ts`
@@ -317,7 +317,7 @@
 ---
 
 ### 任务卡 `DS-P2-05`：像素故障风局外 UI（异常图鉴 / 卡组构筑 / 陈列室）与卡组校验
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `src/data/deckValidation.ts`
   * `src/data/index.ts`
@@ -341,7 +341,7 @@
 ---
 
 ### 任务卡 `DS-P2-06`：Phase 2 全量像素、数据、12 简单兵种、8 系统与卡组测试套件
-* **状态**：`TODO`
+* **状态**：`DONE`
 * **目标文件路径**：
   * `tests/pixel-sprites.test.ts`
   * `tests/data-integrity.test.ts`

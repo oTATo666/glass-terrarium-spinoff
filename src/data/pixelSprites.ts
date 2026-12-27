@@ -256,6 +256,803 @@ const ANTI_GIMMICK_PALETTE = {
   W: '#fff3c4',
 } as const;
 
+// ---------------------------------------------------------------------------
+// Phase 2：19 个新增兵种（16 × 16）+ 6 个新增 Boss（24 × 24）像素点阵
+// ---------------------------------------------------------------------------
+
+/** 在基础帧上按坐标覆写像素，生成具有肉眼可见动态变化的第二帧 */
+function animateFrame(
+  base: readonly string[],
+  edits: readonly (readonly [number, number, string])[],
+): string[] {
+  const rows = base.map((row) => row.split(''));
+  for (const [rowIndex, colIndex, ch] of edits) {
+    const row = rows[rowIndex];
+    if (row === undefined || colIndex < 0 || colIndex >= row.length) continue;
+    row[colIndex] = ch;
+  }
+  return rows.map((row) => row.join(''));
+}
+
+const A03_P2_PALETTE = {
+  K: '#090612', B: '#2a3350', b: '#4a5a86', C: '#62e6d8', c: '#1f7a82', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const A04_P2_PALETTE = {
+  K: '#090612', H: '#2b2448', h: '#4a3f78', C: '#62e6d8', c: '#1f7a82', W: '#e8fffb', G: '#ffd166',
+} as const;
+const A06_P2_PALETTE = {
+  K: '#090612', A: '#3a2a1e', a: '#6b4a2a', G: '#ffd166', g: '#b8862a', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const B02_P2_PALETTE = {
+  K: '#090612', B: '#27345c', b: '#40548f', C: '#62e6d8', c: '#245e6e', R: '#ff2e55', W: '#f4f7ff', G: '#ffd166',
+} as const;
+const B03_P2_PALETTE = {
+  K: '#090612', P: '#2c2148', p: '#4c3a78', G: '#ffd166', g: '#b8862a', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const C06_P2_PALETTE = {
+  K: '#090612', B: '#3a2a24', b: '#5c4335', S: '#d9b26a', s: '#a07a3a', R: '#ff2e55', P: '#a78bfa', W: '#f4f7ff', G: '#ffd166',
+} as const;
+const D03_P2_PALETTE = {
+  K: '#090612', B: '#3b1d2c', R: '#ff2e55', r: '#8f1630', G: '#ffd166', W: '#f4f7ff', P: '#a78bfa',
+} as const;
+const D04_P2_PALETTE = {
+  K: '#090612', P: '#2a2448', p: '#4c3f86', C: '#62e6d8', c: '#1f7a82', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const D05_P2_PALETTE = {
+  K: '#090612', T: '#173d3b', t: '#2a6e68', G: '#ffd166', g: '#b8862a', C: '#62e6d8', W: '#f4f7ff',
+} as const;
+const D06_P2_PALETTE = {
+  K: '#090612', R: '#5a1f1f', r: '#8f2f2f', O: '#ff8a3d', G: '#ffd166', g: '#b8862a', W: '#f4f7ff', B: '#2a3350',
+} as const;
+const E03_P2_PALETTE = {
+  K: '#090612', B: '#4a3222', b: '#725034', G: '#ffd166', g: '#b8862a', C: '#62e6d8', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const E06_P2_PALETTE = {
+  K: '#090612', P: '#33224a', p: '#5a3d86', G: '#ffd166', g: '#b8862a', R: '#ff2e55', W: '#f4f7ff', C: '#62e6d8', c: '#1f7a82',
+} as const;
+const B05_P2_PALETTE = {
+  K: '#090612', C: '#62e6d8', c: '#24757e', B: '#1c2a4e', b: '#35508a', W: '#f4f7ff', P: '#a78bfa', R: '#ff2e55',
+} as const;
+const B06_P2_PALETTE = {
+  K: '#090612', G: '#2f6b3a', g: '#1d4427', C: '#62e6d8', c: '#1f7a82', P: '#a78bfa', p: '#3a2a5c', W: '#f4f7ff', R: '#ff2e55',
+} as const;
+const C01_P2_PALETTE = {
+  K: '#090612', G: '#5a6370', g: '#8893a3', W: '#f4f7ff', R: '#ff2e55', B: '#232a3a', b: '#37415a', P: '#a78bfa',
+} as const;
+const C05_P2_PALETTE = {
+  K: '#090612', W: '#e8eef8', w: '#a8b6cf', R: '#ff2e55', r: '#8f1630', G: '#5cff9d', g: '#1f6b45',
+} as const;
+const E01_P2_PALETTE = {
+  K: '#090612', P: '#2a1c4a', p: '#4c2e86', C: '#62e6d8', c: '#1f7a82', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const E04_P2_PALETTE = {
+  K: '#090612', G: '#ffd166', g: '#b8862a', C: '#62e6d8', c: '#1f7a82', W: '#f4f7ff', R: '#ff2e55',
+} as const;
+const E05_P2_PALETTE = {
+  K: '#090612', P: '#3a2360', p: '#6440a8', C: '#62e6d8', c: '#24757e', R: '#ff2e55', W: '#f4f7ff', G: '#ffd166',
+} as const;
+const BOSS_BRANCH_PALETTE = {
+  K: '#090612', B: '#3e2c22', b: '#6b4e38', G: '#ffd166', g: '#8f6b2a', C: '#62e6d8', c: '#1f7a82', R: '#ff2e55', W: '#f4f7ff',
+} as const;
+const BOSS_TYRANT_PALETTE = {
+  K: '#090612', R: '#6b1c22', r: '#9c2b32', G: '#ffd166', g: '#b8862a', B: '#262b3f', b: '#3a425c', W: '#f4f7ff',
+} as const;
+const BOSS_LOOM_PALETTE = {
+  K: '#090612', P: '#2e2148', p: '#4f3a78', G: '#ffd166', g: '#b8862a', R: '#ff2e55', C: '#62e6d8', W: '#f4f7ff',
+} as const;
+const BOSS_PSEUDO_GOD_PALETTE = {
+  K: '#090612', W: '#f4f0e0', w: '#c9c2a8', G: '#ffd166', g: '#8f6b2a', P: '#a78bfa', R: '#ff2e55',
+} as const;
+const BOSS_PARADOX_BOX_PALETTE = {
+  K: '#090612', P: '#2a1d4a', p: '#4a2f86', C: '#62e6d8', c: '#1f6f7a', R: '#ff2e55', W: '#f4f7ff', G: '#ffd166',
+} as const;
+const BOSS_ABSOLUTE_NUM_PALETTE = {
+  K: '#090612', W: '#f4f7ff', w: '#a9b1c9', R: '#ff2e55', r: '#8f1630', G: '#ffd166', B: '#1e2438',
+} as const;
+
+const A03_P2_FRAME = [
+  '................',
+  '..........KK....',
+  '.K.......KCCK...',
+  'KCK.....KCCCCK..',
+  'KKK...KKBBBBBK..',
+  '.....KBBBBBBBBK.',
+  '....KBBbBBBBBbBK',
+  '..KKKBBbKRRRKBBK',
+  '.KBBBBBBKRRKBBK.',
+  '.KbBBBBbBBBBBK..',
+  '.KbBKBBKBBKKK...',
+  '..KK.KK.KK.KBBK.',
+  '..KB..KB..KBKBK.',
+  '..KK..KK..KK.KK.',
+  '................',
+  '................',
+];
+const A04_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KHHHHK.....',
+  '....KHHHHHHK....',
+  '....KHcCCcHK....',
+  '....KHcWWcHK....',
+  '....KHHHHHHK....',
+  '...KHHhHHhHHK...',
+  '..KHHhHHHHhHHK..',
+  '..KHHHcCCcHHHK..',
+  '..KHhHcCCcHhHK..',
+  '..KHHhHhhHhHHK..',
+  '...KKHHHHHHKK...',
+  '....KGK..KGK....',
+  '....KKK..KKK....',
+  '................',
+];
+const A06_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KGGGGK.....',
+  '....KGAaaAGK....',
+  '....KAaRRaAK....',
+  '....KGAaaAGK....',
+  '...KKAAAAAAKK...',
+  '..KAAaAAAAaAAK..',
+  '..KAaAGGGGaAAK..',
+  '..KAAaAAAAaAAK..',
+  '..KAAaAAAAaAAK..',
+  '...KKAAaAAAKK...',
+  '....KAAKAAK.....',
+  '....KKK.KKK.....',
+  '....KRK..KRK....',
+  '....KKK..KKK....',
+];
+const B02_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KBBBBK.....',
+  '....KBbCCbBK....',
+  '....KBcCCcBK....',
+  '....KBBBBBBK....',
+  '...KKbBBBBbKK...',
+  '..KBBbBBBBbBBK..',
+  '..KBbBGGGGbBBK..',
+  '..KBBbGWWRbBBK..',
+  '..KBBbGGGGbBBK..',
+  '...KBBbBBbBBK...',
+  '....KBB..BBK....',
+  '....KBK..KBK....',
+  '....KKK..KKK....',
+  '................',
+];
+const B03_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KPPPPK.....',
+  '....KPppGppPK...',
+  '....KPPPGGPPK...',
+  '....KPpGGGGpK...',
+  '...KKPPGGGGPPK..',
+  '..KPPPpGGGGpPPK.',
+  '..KPPpPGGGGPpPK.',
+  '..KPPpPGGGGPpPK.',
+  '..KPPPpGGGGpPPK.',
+  '...KPPPPPPPPP K.'.replace(' ', 'P'),
+  '....KPPGPPGPPK..',
+  '....KKKKKKKKK...',
+  '....KWK..KWK....',
+  '....KKK..KKK....',
+];
+const C06_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KbBBbK.....',
+  '....KBbSSbBK....',
+  '....KBSRRSSK....',
+  '....KbSSSSbK....',
+  '.KK.KbBBBBbK.KK.',
+  '.KSKKbSSSSbKKsK.',
+  '..KsKbSRRSbKsK..',
+  '...KKbSSSSbKK...',
+  '....KbSBBbSK....',
+  '....KBB..BBK....',
+  '....KBB..BBK....',
+  '...KKBK..KBKK...',
+  '..KKSK....KSKK..',
+  '..KKK......KKK..',
+];
+const D03_P2_FRAME = [
+  '................',
+  '....KKKKKKKK....',
+  '...KRRRRRRRRK...',
+  '..KRrBBBBBBrRK..',
+  '..KRRBBRRBBRRK..',
+  '..KRRBWRRWRRRK..',
+  '..KRRRBBBBRRRK..',
+  '..KRRGWWWWGRRK..',
+  '..KRRGGGGGGRRK..',
+  '...KRRRRRRRRK...',
+  '....KGGGGGGK....',
+  '...KGGPGGPGGK...',
+  '..KGGKGGGGKGGK..',
+  '..KGGKGGGGKGGK..',
+  '...KK.KPPPKK....',
+  '......KKKK......',
+];
+const D04_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KPPPPK.....',
+  '....KPpCCpPK....',
+  '....KPpRRpPK....',
+  '....KPPPPPPK....',
+  '...KKPppppPKK...',
+  '..KPPpCCCCpPPK..',
+  '..KPpCcccccCPK..',
+  '..KPPpCCCCpPPK..',
+  '...KKPppppPKK...',
+  '....KPPPPPPKKKKK',
+  '....KPPK.PPpCCpK',
+  '....KKK..KKKKKK.',
+  '...KWK..KWK.....',
+  '...KKK..KKK.....',
+];
+const D05_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KTTTTK.....',
+  '....KTtGGtTK....',
+  '....KTTGGTTK....',
+  '....KTtGGtTK....',
+  '...KKTTGGTTKK...',
+  '..KTTtGCCGtTTK..',
+  '..KTtGCCCCGtTK..',
+  '..KTTtGCCGtTTK..',
+  '..KTTTtGGtTTTK..',
+  '...KKTTTTTTKK...',
+  '....KTTTTTTK....',
+  '....KKK..KKK....',
+  '...KGWK..KWGK...',
+  '...KKK....KKK...',
+];
+const D06_P2_FRAME = [
+  '................',
+  '....KKKKKKKK....',
+  '...KGGGGGGGGK...',
+  '..KGGgRRRRgGGK..',
+  '..KGgRRrrRRgGK..',
+  '..KGGgRRRRgGGK..',
+  '...KKGGGGGGKK...',
+  '..KRRrOOOOOrRRK.',
+  '..KRrOOGGOOrRK..',
+  '..KRRrOOGOrRRK..',
+  '..KRRrOOOOOrRRK.',
+  '...KKRRrrRRKK...',
+  '....KRR..RRK....',
+  '....KKK..KKK....',
+  '..KWWK....KWWK..',
+  '..KKKK....KKKK..',
+];
+const E03_P2_FRAME = [
+  '................',
+  '....KKKKKKKK....',
+  '...KBBBBBBBBK...',
+  '..KBbBbBbBbBbK..',
+  '..KBBBBBBBBBBK..',
+  '..KBbGGGGGGbBK..',
+  '..KBBGgCCgGBBK..',
+  '..KBBGCCCCGBBK..',
+  '..KBBGgCCgGBBK..',
+  '..KBbGGGGGGbBK..',
+  '..KBBBBBBBBBBK..',
+  '..KBbBbBbBbBbK..',
+  '...KBBBBBBBBK...',
+  '...KKGKKKKGKK...',
+  '....KGRK.KRK....',
+  '....KKKKKKKK....',
+];
+const E06_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KPPPPK.....',
+  '....KPpGGpPK....',
+  '....KPGRRGPK....',
+  '....KPGWGGPK....',
+  '....KPpGGpPK....',
+  '...KKPPPPPPKK...',
+  '..KPPpGCCGpPPK..',
+  '..KPpGCccCGpPK..',
+  '..KPpGCCCCGpPK..',
+  '..KPPpGCCGpPPK..',
+  '...KKPPPPPPKK...',
+  '.....KPPK.PPK...',
+  '....KPGK..KGK...',
+  '....KKKK..KKK...',
+];
+const B05_P2_FRAME = [
+  '................',
+  '...KKKK..KKKK...',
+  '..KCCCCK.KcbccK.',
+  '..KCccCCKKBbbBK.',
+  '..KCcWWcCKBbBbK.',
+  '..KCcWWcCKBbBbK.',
+  '..KCccCCKKBbbbK.',
+  '...KCCCCK.KbBBK.',
+  '..KKbbBBKKbBBK..',
+  '..KBbBBbbBBBK...',
+  '..KBbWWRbBBK....',
+  '..KBbbbBBBBK....',
+  '...KBBKKBBK.....',
+  '...KBBK.KBBK....',
+  '...KKK...KKK....',
+  '................',
+];
+const B06_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KGggGK.....',
+  '....KGgCCgGK....',
+  '...KGgCRRCgGK...',
+  '...KGgCCCCgGK...',
+  '....KGgCCgGK....',
+  '.....KGggGK.....',
+  '....KKGGGGKK....',
+  '...KGGPPPGGK....',
+  '..KGGPCCCPGGK...',
+  '..KGGpcCcpGGK...',
+  '..KGGPPPPPGGK...',
+  '...KKGGGGGKK....',
+  '.....KKKKK......',
+  '................',
+];
+const C01_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KggggK.....',
+  '....KgGGGGgK....',
+  '....KGRWWRGK....',
+  '....KGGGGGGK....',
+  '....KgGRRGgK....',
+  '...KKgGGGGgKK...',
+  '..KBBgGGGGgBBK..',
+  '..KBbBGGGGBbBK..',
+  '..KBBbGGGGbBBK..',
+  '..KBBbBBBBbBBK..',
+  '...KBBbBBbBBK...',
+  '....KBB..BBK....',
+  '....KBK..KBK....',
+  '....KKK..KKK....',
+];
+const C05_P2_FRAME = [
+  '................',
+  '......KKKK......',
+  '.....KWWWWK.....',
+  '....KWwRRwWK....',
+  '....KWWRRWWK....',
+  '....KWwRRwWK....',
+  '...KKWWWWWWKK...',
+  '..KWWwGGGGwWWK..',
+  '..KWwGgGGgGwWK..',
+  '..KWWwGGGGwWWK..',
+  '..KWWwGrrGwWWK..',
+  '...KKWWWWWWKK...',
+  '....KWW..WWK....',
+  '....KKK..KKK....',
+  '...KWGK..KGKWK..',
+  '...KKK....KKK...',
+];
+const E01_P2_FRAME = [
+  '................',
+  '.....KKKKKK.....',
+  '...KKPPPPPPKK...',
+  '..KPPppCCppPPK..',
+  '..KPpCRRRRCpPK..',
+  '..KPpRCWWRCRpK..',
+  '..KPPpCRRCpPPK..',
+  '..KPPppCCppPPK..',
+  '...KPPPppPPPK...',
+  '..KPPKPPPPKPPK..',
+  '..KPK.KPPK.KPK..',
+  '..KK..KPPK..KK..',
+  '......KPPK......',
+  '.....KCCK.......',
+  '......KK........',
+  '................',
+];
+const E04_P2_FRAME = [
+  '................',
+  '.......KK.......',
+  '......KGGK......',
+  '.....KGggGK.....',
+  '....KKGGGGKK....',
+  '...KGGgCCgGGK...',
+  '..KGGgCWWCgGGK..',
+  '..KGgGCCCCGgGK..',
+  '..KGGgCCCCgGGK..',
+  '...KGGgCCgGGK...',
+  '....KKGGGGKK....',
+  '....KGRK.KRGK...',
+  '...KGGK...KGGK..',
+  '...KGGK...KGGK..',
+  '....KK.....KK...',
+  '................',
+];
+const E05_P2_FRAME = [
+  '................',
+  '..KKKK..KKKK....',
+  '.KPPPPKKppppK...',
+  '.KpCCpKKpRRpK...',
+  '.KpCWpK.KpRWpK..',
+  '.KpCCpK.KpRRpK..',
+  '.KPPPPPKKPPPPK..',
+  '..KPPpCCpPPK....',
+  '..KPPpGGpPPK....',
+  '..KPPpCCpPPK....',
+  '...KPpGGpPK.....',
+  '...KPpCCpPK.....',
+  '....KPPPK.......',
+  '....KPCK........',
+  '.....KK.........',
+  '................',
+];
+const BOSS_BRANCH_FRAME = [
+  '........................',
+  '..........KKKK..........',
+  '........KKBBBBKK........',
+  '.......KBBbbbbBBK.......',
+  '......KBBbCBBbBBK.......',
+  '......KBbCGCGbBbK.......',
+  '.....KBBbCBBbBBCK.......',
+  '.....KBBbBBBBbBBK.......',
+  '....KKBBbGGGGbBBKK......',
+  '...KBBBBbGCCGbBBBK......',
+  '..KBBbBBbGGGGbBbBBK.....',
+  '..KBbBBBBbBBbBBBBbK.....',
+  '.KBBbBBBBBbBBBBBBbBK....',
+  '.KBBbBBbBBBBbBBBBbBK....',
+  '.KBBbBBbBBBBbBBBBbBK....',
+  '..KBbBBbBBBBbBBBBbK.....',
+  '..KBBBBbBBBBbBBBBK......',
+  '...KKBBBbBBbBBBKK.......',
+  '.....KKBBbBBbKK.........',
+  '......KBBbBBbK..........',
+  '.....KBBbK.KbBBK........',
+  '....KBBbK...KbBBK.......',
+  '...KBBK.......KBBK......',
+  '...KKK.........KKK......',
+];
+const BOSS_TYRANT_FRAME = [
+  '........................',
+  '........KKKKKKKK........',
+  '......KKRRRRRRRRKK......',
+  '.....KRRrrrrrrrrRRK.....',
+  '.....KRrGGGGGGGGrRK.....',
+  '.....KRrGGWWWWGGrRK.....',
+  '.....KRrGGWRRWGGrRK.....',
+  '.....KRrGGGGGGGGrRK.....',
+  '......KRRrrrrrrRRK......',
+  '....KKKRRRRRRRRRRKKK....',
+  '...KRRrBBBBBBBBBBrRRK...',
+  '..KRRrBBBBBBBBBBBBrRRK..',
+  '..KRrBBbBBBBBBBBbBBrRK..',
+  '..KRrBBbGGGGGGGGbBBrRK..',
+  '..KRrBBbGrrrrrrGbBBrRK..',
+  '..KRRrBBbBBBBBBbBBrRRK..',
+  '...KRRrBBBBBBBBBBrRRK...',
+  '....KRRrBBBBBBBBrRRK....',
+  '.....KKRRrBBBBrRRKK.....',
+  '.......KKRRRRRRKK.......',
+  '......KRRK....KRRK......',
+  '.....KRRK......KRRK.....',
+  '....KRRK........KRRK....',
+  '....KKK..........KKK....',
+];
+const BOSS_LOOM_FRAME = [
+  '........................',
+  '...KKKKKKKKKKKKKKKKKK...',
+  '..KPPPPPPPPPPPPPPPPPPK..',
+  '..KPpppppppppppppppppK..',
+  '..KPPGGGGGGGGGGGGGGPPK..',
+  '..KPPGgpppppppppppgGPPK.',
+  '..KPPGpGRRRRRRRRRRpGPPK.',
+  '..KPPGpGRCCCCCCCCRpGPPK.',
+  '..KPPGpGRCWWWWWWCRpGPPK.',
+  '..KPPGpGRCCCCCCCCRpGPPK.',
+  '..KPPGpGRRRRRRRRRRpGPPK.',
+  '..KPPGgpppppppppppgGPPK.',
+  '..KPPGGGGGGGGGGGGGGPPK..',
+  '..KPpppppppppppppppppK..',
+  '..KPPPPPPPPPPPPPPPPPPK..',
+  '...KKKKKKKKKKKKKKKKKK...',
+  '......KppK....KppK......',
+  '......KppK....KppK......',
+  '.....KGGGGK..KGGGGK.....',
+  '....KGGggGGKKGGggGGK....',
+  '....KGGK..KGGK..KGGK....',
+  '....KKK....KK....KKK....',
+  '........................',
+  '........................',
+];
+const BOSS_PSEUDO_GOD_FRAME = [
+  '........................',
+  '........KKKKKKKK........',
+  '......KKGGGGGGGGKK......',
+  '.....KGGggggggggGGK.....',
+  '....KGGgWWWWWWWWgGGK....',
+  '....KGGWwRRRRRRwWGGK....',
+  '....KGGWwRWWWWRwWGGK....',
+  '....KGGWwRRRRRRwWGGK....',
+  '....KGGgWWWWWWWWgGGK....',
+  '.....KGGggggggggGGK.....',
+  '......KKGGGGGGGGKK......',
+  '....KKKPPWWWWWWPPKKK....',
+  '...KPPPWWwGGGGwWWPPPK...',
+  '..KPPPWWwGRRRRRGwWPPPK..',
+  '..KPPWWwGRRWWWRRGwWPPK..',
+  '..KPPWWwGRRWWWRRGwWPPK..',
+  '..KPPWWwGRRRRRRRGwWPPK..',
+  '..KPPPWWwGGGGGGwWWPPPK..',
+  '...KPPPWWwwwwwwWWPPPK...',
+  '....KKPPPWWWWWWPPKKK....',
+  '......KKPPWWWWPPKK......',
+  '.....KPPPWWWWWWPPPK.....',
+  '....KPPPPK....KPPPPK....',
+  '....KKKKK......KKKKK....',
+];
+const BOSS_PARADOX_BOX_FRAME = [
+  '........................',
+  '...KKKKKKKKKKKKKKKKKK...',
+  '..KPPPPPPPPPPPPPPPPPPK..',
+  '..KPpppppppppppppppppK..',
+  '..KPPCCCCCCCCCCCCCCPPK..',
+  '..KPPcPPPPPPPPPPPPcPPK..',
+  '..KPPcPKKKKKKKKKKPcPPK..',
+  '..KPPcPKRRRRRRRRKPcPPK..',
+  '..KPPcPKRWWWWWWRKPcPPK..',
+  '..KPPcPKRRRRRRRRKPcPPK..',
+  '..KPPcPKKKKKKKKKKPcPPK..',
+  '..KPPcPPWWWWWWWWPPcPPK..',
+  '..KPPcPPWCCCCCCWPPcPPK..',
+  '..KPPcPPWCccccCWPPcPPK..',
+  '..KPPcPPWCCCCCCWPPcPPK..',
+  '..KPPcPPWWWWWWWWPPcPPK..',
+  '..KPPcPPPPPPPPPPPPcPPK..',
+  '..KPPCCCCCCCCCCCCCCPPK..',
+  '..KPpppppppppppppppppK..',
+  '..KPPPPPPPPPPPPPPPPPPK..',
+  '...KKKKKKKKKKKKKKKKKK...',
+  '....KppK........KppK....',
+  '...KGGGGK......KGGGGK...',
+  '...KKKKKK......KKKKKK...',
+];
+const BOSS_ABSOLUTE_NUM_FRAME = [
+  '........................',
+  '.......KKKKKKKKKK.......',
+  '.....KKWWWWWWWWWWKK.....',
+  '....KWWwwwwwwwwwwWWK....',
+  '....KWwGGGGGGGGGGwWK....',
+  '....KWwGRRRRRRRRGwWK....',
+  '....KWwGRWWWWWWRGwWK....',
+  '....KWwGRWWrrWWRGwWK....',
+  '....KWwGRRRWWWRRGwWK....',
+  '....KWwGRWWrrWWRGwWK....',
+  '....KWwGRRRWWWRRGwWK....',
+  '....KWwGGGGGGGGGGwWK....',
+  '....KWWwwwwwwwwwwWWK....',
+  '.....KKWWWWWWWWWWKK.....',
+  '...KKKRRRRRRRRRRRRKKK...',
+  '..KRRrBBBBBBBBBBBBrRRK..',
+  '..KRrBBwwwwwwwwwwBBrRK..',
+  '..KRrBBwGGGGGGGGwBBrRK..',
+  '..KRrBBwGRRRRRRGwBBrRK..',
+  '..KRrBBwGRWWWWRGwBBrRK..',
+  '..KRrBBwGGGGGGGGwBBrRK..',
+  '..KRRrBBwwwwwwwwBBrRRK..',
+  '...KRRrBBBBBBBBBBrRRK...',
+  '....KKKKKKKKKKKKKKKK....',
+];
+
+/** Phase 2 新增 19 兵种 + 6 Boss 像素点阵 */
+const PHASE2_SPRITES: readonly PixelSpriteSpec[] = [
+  {
+    id: 'A03', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: A03_P2_PALETTE, hitPalette: createHitPalette(A03_P2_PALETTE),
+    frames: [
+      A03_P2_FRAME,
+      animateFrame(A03_P2_FRAME, [[1, 11, 'C'], [2, 10, 'W'], [3, 9, 'W'], [7, 9, 'W'], [7, 10, 'W'], [11, 9, 'K'], [11, 12, 'K'], [13, 9, 'K'], [13, 12, 'K']]),
+    ],
+  },
+  {
+    id: 'A04', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: A04_P2_PALETTE, hitPalette: createHitPalette(A04_P2_PALETTE),
+    frames: [
+      A04_P2_FRAME,
+      animateFrame(A04_P2_FRAME, [[4, 7, 'W'], [4, 8, 'W'], [5, 7, 'C'], [5, 8, 'C'], [9, 7, 'W'], [9, 8, 'W'], [10, 7, 'W'], [10, 8, 'W'], [13, 5, 'C'], [13, 10, 'C']]),
+    ],
+  },
+  {
+    id: 'A06', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: A06_P2_PALETTE, hitPalette: createHitPalette(A06_P2_PALETTE),
+    frames: [
+      A06_P2_FRAME,
+      animateFrame(A06_P2_FRAME, [[1, 10, 'W'], [2, 9, 'W'], [4, 6, 'W'], [4, 9, 'W'], [13, 4, 'G'], [13, 11, 'G'], [14, 4, 'W'], [14, 11, 'W']]),
+    ],
+  },
+  {
+    id: 'B02', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: B02_P2_PALETTE, hitPalette: createHitPalette(B02_P2_PALETTE),
+    frames: [
+      B02_P2_FRAME,
+      animateFrame(B02_P2_FRAME, [[2, 6, 'C'], [2, 9, 'C'], [3, 6, 'W'], [3, 9, 'W'], [9, 6, 'W'], [9, 9, 'W'], [13, 4, 'K'], [13, 11, 'K']]),
+    ],
+  },
+  {
+    id: 'B03', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: B03_P2_PALETTE, hitPalette: createHitPalette(B03_P2_PALETTE),
+    frames: [
+      B03_P2_FRAME,
+      animateFrame(B03_P2_FRAME, [[3, 7, 'W'], [3, 8, 'W'], [5, 6, 'W'], [5, 9, 'W'], [8, 10, 'W'], [8, 5, 'W'], [14, 4, 'G'], [14, 11, 'G']]),
+    ],
+  },
+  {
+    id: 'C06', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: C06_P2_PALETTE, hitPalette: createHitPalette(C06_P2_PALETTE),
+    frames: [
+      C06_P2_FRAME,
+      animateFrame(C06_P2_FRAME, [[1, 11, 'P'], [2, 10, 'P'], [4, 6, 'W'], [4, 9, 'W'], [6, 2, 'G'], [6, 13, 'G'], [14, 2, 'P'], [14, 13, 'P']]),
+    ],
+  },
+  {
+    id: 'D03', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: D03_P2_PALETTE, hitPalette: createHitPalette(D03_P2_PALETTE),
+    frames: [
+      D03_P2_FRAME,
+      animateFrame(D03_P2_FRAME, [[5, 6, 'R'], [5, 9, 'R'], [7, 6, 'W'], [7, 9, 'W'], [8, 5, 'W'], [8, 10, 'W'], [10, 6, 'W'], [10, 9, 'W']]),
+    ],
+  },
+  {
+    id: 'D04', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: D04_P2_PALETTE, hitPalette: createHitPalette(D04_P2_PALETTE),
+    frames: [
+      D04_P2_FRAME,
+      animateFrame(D04_P2_FRAME, [[3, 7, 'W'], [3, 8, 'W'], [4, 7, 'C'], [4, 8, 'C'], [11, 14, 'W'], [12, 11, 'W'], [12, 13, 'W'], [14, 4, 'C']]),
+    ],
+  },
+  {
+    id: 'D05', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: D05_P2_PALETTE, hitPalette: createHitPalette(D05_P2_PALETTE),
+    frames: [
+      D05_P2_FRAME,
+      animateFrame(D05_P2_FRAME, [[3, 7, 'W'], [3, 8, 'W'], [5, 7, 'W'], [5, 8, 'W'], [8, 7, 'W'], [8, 8, 'W'], [14, 4, 'W'], [14, 11, 'W']]),
+    ],
+  },
+  {
+    id: 'D06', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: D06_P2_PALETTE, hitPalette: createHitPalette(D06_P2_PALETTE),
+    frames: [
+      D06_P2_FRAME,
+      animateFrame(D06_P2_FRAME, [[2, 5, 'W'], [2, 10, 'W'], [4, 6, 'W'], [4, 9, 'W'], [8, 5, 'W'], [8, 10, 'W'], [14, 3, 'G'], [14, 12, 'G']]),
+    ],
+  },
+  {
+    id: 'E03', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: E03_P2_PALETTE, hitPalette: createHitPalette(E03_P2_PALETTE),
+    frames: [
+      E03_P2_FRAME,
+      animateFrame(E03_P2_FRAME, [[1, 6, 'G'], [1, 9, 'G'], [6, 7, 'W'], [6, 8, 'W'], [7, 6, 'W'], [7, 9, 'W'], [14, 5, 'C'], [14, 10, 'C']]),
+    ],
+  },
+  {
+    id: 'E06', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: E06_P2_PALETTE, hitPalette: createHitPalette(E06_P2_PALETTE),
+    frames: [
+      E06_P2_FRAME,
+      animateFrame(E06_P2_FRAME, [[1, 6, 'W'], [1, 9, 'W'], [4, 6, 'W'], [4, 9, 'W'], [5, 6, 'W'], [5, 9, 'W'], [9, 7, 'W'], [9, 8, 'W'], [14, 5, 'W'], [14, 10, 'W']]),
+    ],
+  },
+  {
+    id: 'B05', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: B05_P2_PALETTE, hitPalette: createHitPalette(B05_P2_PALETTE),
+    frames: [
+      B05_P2_FRAME,
+      animateFrame(B05_P2_FRAME, [[2, 3, 'W'], [2, 7, 'W'], [4, 5, 'C'], [4, 6, 'C'], [10, 7, 'W'], [10, 8, 'W'], [12, 4, 'C'], [13, 12, 'W']]),
+    ],
+  },
+  {
+    id: 'B06', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: B06_P2_PALETTE, hitPalette: createHitPalette(B06_P2_PALETTE),
+    frames: [
+      B06_P2_FRAME,
+      animateFrame(B06_P2_FRAME, [[2, 6, 'W'], [2, 9, 'W'], [4, 6, 'R'], [4, 9, 'R'], [10, 6, 'W'], [10, 9, 'W'], [11, 7, 'W'], [11, 8, 'W']]),
+    ],
+  },
+  {
+    id: 'C01', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: C01_P2_PALETTE, hitPalette: createHitPalette(C01_P2_PALETTE),
+    frames: [
+      C01_P2_FRAME,
+      animateFrame(C01_P2_FRAME, [[2, 6, 'W'], [2, 9, 'W'], [4, 6, 'W'], [4, 9, 'W'], [6, 6, 'R'], [6, 9, 'R'], [13, 4, 'K'], [13, 11, 'K']]),
+    ],
+  },
+  {
+    id: 'C05', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: C05_P2_PALETTE, hitPalette: createHitPalette(C05_P2_PALETTE),
+    frames: [
+      C05_P2_FRAME,
+      animateFrame(C05_P2_FRAME, [[2, 6, 'R'], [2, 9, 'R'], [4, 6, 'W'], [4, 9, 'W'], [8, 6, 'W'], [8, 9, 'W'], [14, 4, 'G'], [14, 12, 'R']]),
+    ],
+  },
+  {
+    id: 'E01', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: E01_P2_PALETTE, hitPalette: createHitPalette(E01_P2_PALETTE),
+    frames: [
+      E01_P2_FRAME,
+      animateFrame(E01_P2_FRAME, [[4, 5, 'W'], [4, 9, 'W'], [5, 6, 'R'], [5, 9, 'R'], [7, 4, 'C'], [7, 11, 'C'], [13, 5, 'C'], [14, 6, 'P']]),
+    ],
+  },
+  {
+    id: 'E04', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: E04_P2_PALETTE, hitPalette: createHitPalette(E04_P2_PALETTE),
+    frames: [
+      E04_P2_FRAME,
+      animateFrame(E04_P2_FRAME, [[2, 7, 'W'], [2, 8, 'W'], [5, 5, 'W'], [5, 10, 'W'], [11, 5, 'G'], [11, 10, 'G'], [12, 4, 'C'], [12, 11, 'C']]),
+    ],
+  },
+  {
+    id: 'E05', category: 'UNIT', width: 16, height: 16, frameTicks: 8,
+    palette: E05_P2_PALETTE, hitPalette: createHitPalette(E05_P2_PALETTE),
+    frames: [
+      E05_P2_FRAME,
+      animateFrame(E05_P2_FRAME, [[2, 4, 'C'], [2, 11, 'G'], [4, 3, 'R'], [4, 12, 'C'], [5, 3, 'W'], [5, 12, 'R'], [8, 7, 'W'], [8, 8, 'W']]),
+    ],
+  },
+  {
+    id: 'BOSS_BRANCH', category: 'BOSS', width: 24, height: 24, frameTicks: 8,
+    palette: BOSS_BRANCH_PALETTE, hitPalette: createHitPalette(BOSS_BRANCH_PALETTE),
+    frames: [
+      BOSS_BRANCH_FRAME,
+      animateFrame(BOSS_BRANCH_FRAME, [[4, 10, 'W'], [4, 13, 'W'], [5, 9, 'W'], [5, 14, 'W'], [9, 10, 'W'], [9, 13, 'W'], [10, 9, 'C'], [10, 14, 'C'], [13, 4, 'G'], [13, 19, 'G'], [20, 6, 'G'], [20, 17, 'G']]),
+    ],
+  },
+  {
+    id: 'BOSS_TYRANT', category: 'BOSS', width: 24, height: 24, frameTicks: 8,
+    palette: BOSS_TYRANT_PALETTE, hitPalette: createHitPalette(BOSS_TYRANT_PALETTE),
+    frames: [
+      BOSS_TYRANT_FRAME,
+      animateFrame(BOSS_TYRANT_FRAME, [[5, 9, 'W'], [5, 14, 'W'], [6, 10, 'W'], [6, 13, 'W'], [10, 6, 'G'], [10, 17, 'G'], [14, 9, 'G'], [14, 14, 'G'], [20, 7, 'G'], [20, 16, 'G']]),
+    ],
+  },
+  {
+    id: 'BOSS_LOOM', category: 'BOSS', width: 24, height: 24, frameTicks: 8,
+    palette: BOSS_LOOM_PALETTE, hitPalette: createHitPalette(BOSS_LOOM_PALETTE),
+    frames: [
+      BOSS_LOOM_FRAME,
+      animateFrame(BOSS_LOOM_FRAME, [[5, 7, 'G'], [5, 16, 'G'], [7, 8, 'W'], [7, 15, 'W'], [8, 9, 'W'], [8, 14, 'W'], [9, 8, 'W'], [9, 15, 'W'], [16, 7, 'C'], [16, 16, 'C'], [19, 7, 'G'], [19, 16, 'G']]),
+    ],
+  },
+  {
+    id: 'BOSS_PSEUDO_GOD', category: 'BOSS', width: 24, height: 24, frameTicks: 8,
+    palette: BOSS_PSEUDO_GOD_PALETTE, hitPalette: createHitPalette(BOSS_PSEUDO_GOD_PALETTE),
+    frames: [
+      BOSS_PSEUDO_GOD_FRAME,
+      animateFrame(BOSS_PSEUDO_GOD_FRAME, [[3, 8, 'W'], [3, 15, 'W'], [5, 9, 'W'], [5, 14, 'W'], [6, 10, 'W'], [6, 13, 'W'], [13, 11, 'W'], [13, 12, 'W'], [14, 8, 'W'], [14, 15, 'W'], [15, 8, 'R'], [15, 15, 'R']]),
+    ],
+  },
+  {
+    id: 'BOSS_PARADOX_BOX', category: 'BOSS', width: 24, height: 24, frameTicks: 8,
+    palette: BOSS_PARADOX_BOX_PALETTE, hitPalette: createHitPalette(BOSS_PARADOX_BOX_PALETTE),
+    frames: [
+      BOSS_PARADOX_BOX_FRAME,
+      animateFrame(BOSS_PARADOX_BOX_FRAME, [[4, 7, 'W'], [4, 16, 'W'], [7, 8, 'W'], [7, 15, 'W'], [8, 9, 'W'], [8, 14, 'W'], [12, 8, 'W'], [12, 15, 'W'], [13, 7, 'W'], [13, 16, 'W'], [22, 9, 'W'], [22, 14, 'W']]),
+    ],
+  },
+  {
+    id: 'BOSS_ABSOLUTE_NUM', category: 'BOSS', width: 24, height: 24, frameTicks: 8,
+    palette: BOSS_ABSOLUTE_NUM_PALETTE, hitPalette: createHitPalette(BOSS_ABSOLUTE_NUM_PALETTE),
+    frames: [
+      BOSS_ABSOLUTE_NUM_FRAME,
+      animateFrame(BOSS_ABSOLUTE_NUM_FRAME, [[2, 7, 'W'], [2, 16, 'W'], [6, 8, 'W'], [6, 15, 'W'], [7, 10, 'W'], [7, 13, 'W'], [16, 8, 'W'], [16, 15, 'W'], [18, 10, 'W'], [18, 13, 'W'], [20, 7, 'W'], [20, 16, 'W']]),
+    ],
+  },
+];
+
 export const PIXEL_SPRITES: readonly PixelSpriteSpec[] = [
   // =========================================================================
   // 12 个 Phase 1 兵种（16 × 16）
@@ -1276,6 +2073,7 @@ export const PIXEL_SPRITES: readonly PixelSpriteSpec[] = [
       ],
     ],
   },
+  ...PHASE2_SPRITES,
 ];
 
 /** 像素点阵 ID → 规格的只读索引表 */

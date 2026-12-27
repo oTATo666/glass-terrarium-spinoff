@@ -4,6 +4,8 @@
  * 零 DOM 外部资源依赖、零原生随机/时间。
  */
 
+import { drawPhase2CharacterArt } from './Phase2CharacterArt';
+
 const INK = '#090612';
 
 export interface CharacterDrawOptions {
@@ -1062,7 +1064,9 @@ export function drawCharacterArt(
       drawE02OverloadRadar(ctx, tick);
       break;
     default:
-      drawUnknownUnit(ctx);
+      if (!drawPhase2CharacterArt(ctx, unitId, { tick })) {
+        drawUnknownUnit(ctx);
+      }
       break;
   }
 

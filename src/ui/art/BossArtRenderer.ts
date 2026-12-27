@@ -4,6 +4,8 @@
  * 零原生随机 / 时间依赖。
  */
 
+import { drawPhase2BossArt, drawPhase2BossDomeSilhouette } from './Phase2BossArt';
+
 const INK = '#090612';
 
 export interface BossDrawOptions {
@@ -366,10 +368,12 @@ export function drawBossArt(
     ctx.filter = 'brightness(2) saturate(0.25)';
   }
 
-  if (bossId === 'BOSS_LANDLADY') {
-    drawLandlady(ctx, phaseIndex, tick);
-  } else {
-    drawHive(ctx, phaseIndex, tick);
+  if (!drawPhase2BossArt(ctx, bossId, phaseIndex, tick)) {
+    if (bossId === 'BOSS_LANDLADY') {
+      drawLandlady(ctx, phaseIndex, tick);
+    } else {
+      drawHive(ctx, phaseIndex, tick);
+    }
   }
 
   ctx.restore();
@@ -389,6 +393,12 @@ export function drawBossDomeSilhouette(
   const pulse = 0.78 + Math.sin(tick * 0.09) * 0.1;
   ctx.save();
   ctx.translate(cx, cy);
+
+  // Phase 2 新增 6 个 Boss 的暗影剪影挂载接口
+  if (drawPhase2BossDomeSilhouette(ctx, bossId, phaseIndex, tick)) {
+    ctx.restore();
+    return;
+  }
 
   // 背景逆光光晕衬托剪影轮廓
   const auraColor =

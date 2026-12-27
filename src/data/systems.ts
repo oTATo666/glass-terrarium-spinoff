@@ -17,6 +17,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       fakeCardCount: 1,
       conflictWeakenBps: 5000,
     },
+    flavorText: '每天准时推送半真半假的小道情报，信了算你倒霉。',
+    triggerHint: '选牌阶段触发，展示对方牌池中的真牌与诱饵各一半。',
   },
   {
     id: 'S02',
@@ -30,6 +32,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       extraDraftCount: 1,
       enemyDamageBonusBps: 1500,
     },
+    flavorText: '连续签到送三个杂兵，代价是对面全员打了鸡血。',
+    triggerHint: '每回合备战触发，额外获得兵力与 1 次选牌，同时给对手叠增伤。',
   },
   {
     id: 'S03',
@@ -42,6 +46,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       simulatePerRound: 1,
       resourceCost: 1,
     },
+    flavorText: '跑一次残缺模拟器只告诉你能不能赢，绝不告诉你为什么。',
+    triggerHint: '开战前触发，按双方战力估算给出单次胜/负预言。',
   },
   {
     id: 'S04',
@@ -55,6 +61,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       exposedCoreCardCount: 1,
       conflictWeakenBps: 5000,
     },
+    flavorText: '在阴间群里潜水顺手偷个 Buff，结果自己底牌也被群友看光。',
+    triggerHint: '选牌前触发，随机偷取 1 个增益但同时曝光己方 1 张核心牌。',
   },
   {
     id: 'S05',
@@ -69,6 +77,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       sleepRounds: 1,
       conflictWeakenBps: 5000,
     },
+    flavorText: '熬夜加点一时爽，下回合指定兵种直接睡死过去。',
+    triggerHint: '备战阶段触发，指定 1 个兵种战力翻倍并让其下回合休眠。',
   },
   {
     id: 'S06',
@@ -82,6 +92,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       goodHealBps: 2000,
       evilDamageBps: 3000,
     },
+    flavorText: '善恶人格每 5 秒按表切换，奶队友还是炸队友全看当前脸色。',
+    triggerHint: '友军阵亡或周期 tick 时触发，按当前善恶面生效回血或爆炸。',
   },
   {
     id: 'S07',
@@ -95,6 +107,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       selfDestructTriggerCount: 2,
       moraleLoss: 1,
     },
+    flavorText: '上一位战败前辈把被动塞进晴天娃娃，触发两次就原地自爆。',
+    triggerHint: '回合末触发，首次继承前辈被动，第二次触发直接自毁扣士气。',
   },
   {
     id: 'S08',
@@ -108,6 +122,8 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       reviveBlockRounds: 1,
       conflictWeakenBps: 5000,
     },
+    flavorText: '把本回合的复活权典当出去，换一只不知道从哪冒出来的后期兵。',
+    triggerHint: '备战阶段触发，召唤 1 只随机高阶兵种，代价是本回合己方全员禁复活。',
   },
 ];
 

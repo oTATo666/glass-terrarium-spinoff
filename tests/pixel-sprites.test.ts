@@ -11,19 +11,47 @@ import {
 const UNIT_IDS: readonly string[] = [
   'A01',
   'A02',
+  'A03',
+  'A04',
   'A05',
+  'A06',
   'B01',
+  'B02',
+  'B03',
   'B04',
+  'B05',
+  'B06',
+  'C01',
   'C02',
   'C03',
   'C04',
+  'C05',
+  'C06',
   'D01',
   'D01_MINION',
   'D02',
+  'D03',
+  'D04',
+  'D05',
+  'D06',
+  'E01',
   'E02',
+  'E03',
+  'E04',
+  'E05',
+  'E06',
 ];
 
-const BOSS_IDS: readonly string[] = ['BOSS_LANDLADY', 'BOSS_HIVE'];
+const BOSS_IDS: readonly string[] = [
+  'BOSS_LANDLADY',
+  'BOSS_HIVE',
+  'BOSS_BRANCH',
+  'BOSS_TYRANT',
+  'BOSS_LOOM',
+  'BOSS_PSEUDO_GOD',
+  'BOSS_PARADOX_BOX',
+  'BOSS_ABSOLUTE_NUM',
+];
 const BASE_IDS: readonly string[] = ['BASE_PLAYER', 'BASE_ENEMY'];
 const PROP_IDS: readonly string[] = [
   'PROP_PUDDLE',
@@ -82,15 +110,36 @@ function requireSprite(id: string): PixelSpriteSpec {
   return spec;
 }
 
-describe('DS-P15-01 像素点阵库完整性（21 组）', () => {
-  it('严格交付 21 组唯一 ID（12 兵种 + 2 Boss + 2 基地 + 5 道具）', () => {
-    expect(PIXEL_SPRITES).toHaveLength(21);
-    expect(PIXEL_SPRITE_MAP.size).toBe(21);
-    expect(EXPECTED_IDS).toHaveLength(21);
+describe('DS-P2-02 / DS-P15-01 像素点阵库完整性（Phase 2 扩充后 46 组）', () => {
+  it('严格交付 46 组唯一 ID（31 兵种 + 8 Boss + 2 基地 + 5 道具）', () => {
+    expect(UNIT_IDS).toHaveLength(31);
+    expect(BOSS_IDS).toHaveLength(8);
+    expect(EXPECTED_IDS).toHaveLength(46);
+
+    expect(PIXEL_SPRITES).toHaveLength(46);
+    expect(PIXEL_SPRITE_MAP.size).toBe(46);
 
     const actualIds = PIXEL_SPRITES.map((spec) => spec.id);
-    expect(new Set(actualIds).size).toBe(21);
+    expect(new Set(actualIds).size).toBe(46);
     expect(actualIds.slice().sort()).toEqual(EXPECTED_IDS.slice().sort());
+
+    // Phase 2 新增 19 兵种 + 6 Boss 在点阵库中全部独立成组
+    const phase2UnitIds = [
+      'A03', 'A04', 'A06', 'B02', 'B03', 'B05', 'B06', 'C01', 'C05', 'C06',
+      'D03', 'D04', 'D05', 'D06', 'E01', 'E03', 'E04', 'E05', 'E06',
+    ];
+    const phase2BossIds = [
+      'BOSS_BRANCH', 'BOSS_TYRANT', 'BOSS_LOOM',
+      'BOSS_PSEUDO_GOD', 'BOSS_PARADOX_BOX', 'BOSS_ABSOLUTE_NUM',
+    ];
+    expect(phase2UnitIds).toHaveLength(19);
+    expect(phase2BossIds).toHaveLength(6);
+    for (const id of phase2UnitIds) {
+      expect(PIXEL_SPRITE_MAP.get(id)?.id, id).toBe(id);
+    }
+    for (const id of phase2BossIds) {
+      expect(PIXEL_SPRITE_MAP.get(id)?.id, id).toBe(id);
+    }
 
     for (const id of EXPECTED_IDS) {
       expect(PIXEL_SPRITE_MAP.get(id)?.id).toBe(id);
@@ -163,7 +212,7 @@ describe('DS-P15-01 像素点阵库完整性（21 组）', () => {
     }
   });
 
-  it('全部 12 个兵种与 2 个 Boss 提供完整可用的 hitPalette', () => {
+  it('全部 31 个兵种与 8 个 Boss 提供完整可用的 hitPalette', () => {
     for (const id of [...UNIT_IDS, ...BOSS_IDS]) {
       const spec = requireSprite(id);
       expect(spec.hitPalette, `${id}.hitPalette`).toBeDefined();
