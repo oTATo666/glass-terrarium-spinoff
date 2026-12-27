@@ -1,6 +1,7 @@
-import { BattleEngine, type PlayScenarioId } from '@/core';
+import { BattleEngine, MetaProfileStore, type PlayScenarioId } from '@/core';
 import { createDouyinMockAdapter } from '@/mocks/douyinMock';
 import { TICK_MS } from '@/types';
+import { MetaShellController } from '@/ui/MetaShellController';
 import { WebCanvasRenderer } from '@/ui/WebCanvasRenderer';
 
 const canvas = document.getElementById('battle-canvas') as HTMLCanvasElement | null;
@@ -10,7 +11,13 @@ const debugDrawer = document.getElementById('debug-drawer');
 
 if (canvas && hudRoot) {
   const platform = createDouyinMockAdapter();
-  const engine = new BattleEngine({ seed: 20261226, scenario: 'SIEGE_NIGHTMARE', platform });
+  const profileStore = new MetaProfileStore(platform);
+  const engine = new BattleEngine({
+    seed: 20261226,
+    scenario: 'SIEGE_NIGHTMARE',
+    platform,
+    deckUnitIds: profileStore.getState().selectedDeckUnitIds,
+  });
   const renderer = new WebCanvasRenderer(canvas, hudRoot);
 
   // 首次交互解锁程序化 Web Audio 音效引擎
@@ -22,12 +29,6 @@ if (canvas && hudRoot) {
     { once: true },
   );
 
-  renderer.mount((cmd) => {
-    engine.dispatchCommand(cmd);
-    renderer.render(engine.getRenderSnapshot());
-    updateDebugPanel();
-  });
-
   let paused = false;
   let lastTimestampMs: number | null = null;
   let accumulatorMs = 0;
@@ -38,13 +39,49 @@ if (canvas && hudRoot) {
   function updateDebugPanel(): void {
     const snap = engine.getRenderSnapshot();
     const pool = engine.getPoolStats();
+    const profile = profileStore.getState();
     metaEl.textContent =
       `场景: ${engine.getScenario()} | 阶段: ${snap.hud.phase}\n` +
       `Tick: ${snap.tick} | 回合: ${snap.hud.round} | 实体: ${snap.entities.length}\n` +
       `基地: ${snap.hud.player.hp}/${snap.hud.player.maxHp} vs ${snap.hud.enemy.hp}/${snap.hud.enemy.maxHp}\n` +
-      `能量: ${snap.hud.player.deployEnergy ?? 0}/${snap.hud.player.deployEnergyMax ?? 100}\n` +
+      `能量: ${snap.hud.player.deployEnergy ?? 0}/${snap.hud.player.deployEnergyMax ?? 100} | 死亡: ${profile.totalDeaths}\n` +
       `对象池: active=${pool.active} pooled=${pool.pooled} alloc=${pool.allocated}`;
   }
+
+  const metaShell = new MetaShellController({
+    store: profileStore,
+    onStartScenario: (scenario) => {
+      engine.startScenario(scenario);
+      const snap = engine.getRenderSnapshot();
+      metaShell.syncFromSnapshot(snap, engine.getNarrativeLog());
+      renderer.render(snap);
+      updateDebugPanel();
+    },
+    onApplyDeck: (deckIds) => {
+      engine.setDeckUnitIds(deckIds);
+      const snap = engine.getRenderSnapshot();
+      renderer.render(snap);
+      updateDebugPanel();
+    },
+  });
+
+  function renderAndSync(): void {
+    const snap = engine.getRenderSnapshot();
+    metaShell.syncFromSnapshot(snap, engine.getNarrativeLog());
+    renderer.render(snap);
+    updateDebugPanel();
+  }
+
+  renderer.setOpenMetaHandler((target) => {
+    metaShell.openOverlay(target);
+  });
+
+  renderer.mount((cmd) => {
+    engine.dispatchCommand(cmd);
+    renderAndSync();
+  });
+  metaShell.mount(hudRoot);
+  metaShell.openOverlay('TERMINAL');
 
   if (debugToggle && debugDrawer) {
     debugToggle.addEventListener('click', () => {
@@ -72,6 +109,9 @@ if (canvas && hudRoot) {
       { id: 'SIEGE_NIGHTMARE', label: '🔥 阴间围城' },
       { id: 'PVP_STANDARD', label: '标准 PvP' },
       { id: 'BOSS_LANDLADY', label: '记仇老板娘' },
+      { id: 'BOSS_BRANCH', label: '坏档枯枝' },
+      { id: 'BOSS_TYRANT', label: '堵门暴君' },
+      { id: 'BOSS_LOOM', label: '因果织布机' },
       { id: 'BOSS_HIVE', label: '废案母巢' },
       { id: 'BOSS_PSEUDO_GOD', label: '⚡ Lv.9999伪神' },
       { id: 'BOSS_PARADOX_BOX', label: '▣ 嵌套悖论箱' },
@@ -178,6 +218,26 @@ if (canvas && hudRoot) {
       sysGrid.append(btn);
     }
 
+    const addDeathBtn = document.createElement('button');
+    addDeathBtn.type = 'button';
+    addDeathBtn.className = 'dbg-btn';
+    addDeathBtn.textContent = '+5 死亡测碎片墙';
+    addDeathBtn.addEventListener('click', () => {
+      profileStore.addDeathsForDebug(5);
+      metaShell.refreshActiveOverlay();
+      updateDebugPanel();
+    });
+
+    const openTermBtn = document.createElement('button');
+    openTermBtn.type = 'button';
+    openTermBtn.className = 'dbg-btn';
+    openTermBtn.textContent = '回核验终端';
+    openTermBtn.addEventListener('click', () => {
+      metaShell.openOverlay('TERMINAL');
+    });
+
+    sysGrid.append(addDeathBtn, openTermBtn);
+
     loopGrid.append(pauseBtn, stepBtn);
     debugDrawer.replaceChildren(
       title,
@@ -205,7 +265,7 @@ if (canvas && hudRoot) {
     lastTimestampMs = timestampMs;
     const clampedDelta = Math.max(0, Math.min(200, rawDelta));
 
-    if (!paused) {
+    if (!paused && !metaShell.isOverlayOpen()) {
       accumulatorMs += clampedDelta;
       let stepped = false;
       while (accumulatorMs >= TICK_MS) {
@@ -214,10 +274,7 @@ if (canvas && hudRoot) {
         stepped = true;
       }
       if (stepped) {
-        renderer.render(engine.getRenderSnapshot());
-        if (debugDrawer && !debugDrawer.hidden) {
-          updateDebugPanel();
-        }
+        renderAndSync();
       }
     }
 

@@ -30,6 +30,7 @@ import {
   PortraitHud,
   ScamOverlayRenderer,
   SettlementModal,
+  type PortraitMetaTarget,
 } from './components';
 import type { DragDropPreview } from './components/DraftCardTray';
 
@@ -140,6 +141,7 @@ export class WebCanvasRenderer implements IRendererBridge {
   private commandSink: ((cmd: PlayerCommand) => void) | null = null;
   private latestSnapshot: RenderSnapshot | null = null;
   private dragPreview: DragDropPreview | null = null;
+  private openMetaHandler: ((target: PortraitMetaTarget) => void) | null = null;
   private lastProcessedCueId = 0;
   private comboCounter = 0;
   private lastComboTick = -999;
@@ -210,6 +212,10 @@ export class WebCanvasRenderer implements IRendererBridge {
     soundSynth.unlock();
   }
 
+  setOpenMetaHandler(handler: ((target: PortraitMetaTarget) => void) | null): void {
+    this.openMetaHandler = handler;
+  }
+
   setDragPreview(preview: DragDropPreview | null): void {
     this.dragPreview = preview;
     if (this.latestSnapshot) {
@@ -229,6 +235,10 @@ export class WebCanvasRenderer implements IRendererBridge {
     const hud = new PortraitHud({
       onCommand: forward,
       onToggleMute: () => soundSynth.toggleMute(),
+      onOpenMeta: (target) => {
+        soundSynth.unlock();
+        this.openMetaHandler?.(target);
+      },
     });
     const draftTray = new DraftCardTray({
       onCommand: forward,

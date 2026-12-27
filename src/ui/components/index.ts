@@ -6,3 +6,4 @@ export * from './SettlementModal';
 export * from './AnomalyCompendium';
 export * from './DeckBuilderPanel';
 export * from './DeathGalleryPanel';
+export * from './ArchiveTerminalSplash';

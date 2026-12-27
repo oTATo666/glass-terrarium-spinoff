@@ -81,13 +81,17 @@ import {
   createInitialProsperityState,
   generateDraftOptions,
   updateProsperity,
+  validateDeck,
 } from '@/data';
 import {
   createBossAbsoluteNumController,
+  createBossBranchContract,
   createBossHiveContract,
   createBossLandladyContract,
+  createBossLoomContract,
   createBossParadoxBoxController,
   createBossPseudoGodContract,
+  createBossTyrantContract,
   type AbsoluteNumController,
   type ParadoxBoxController,
 } from './bosses';
@@ -108,6 +112,9 @@ export type PlayScenarioId =
   | 'PVP_STANDARD'
   | 'BOSS_LANDLADY'
   | 'BOSS_HIVE'
+  | 'BOSS_BRANCH'
+  | 'BOSS_TYRANT'
+  | 'BOSS_LOOM'
   | 'BOSS_PSEUDO_GOD'
   | 'BOSS_PARADOX_BOX'
   | 'BOSS_ABSOLUTE_NUM'
@@ -812,8 +819,87 @@ export class BattleEngine {
       },
     });
 
+    const branch = createBossBranchContract({
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
+      registerSoulAnchor: (anchor) => {
+        const created: SoulAnchorState = { ...anchor, anchorId: this.nextAnchorId };
+        this.nextAnchorId += 1;
+        this.soulAnchors.push(created);
+        return created;
+      },
+      reviveDeadEnemy: (ctx) => {
+        for (const dead of this.entities) {
+          if (dead.faction !== 'ENEMY' || dead.lifecycle !== 'DEAD') continue;
+          if (dead.tier === 'BOSS' || dead.tier === 'STRUCTURE' || dead.tier === 'AVATAR') continue;
+          dead.lifecycle = 'ALIVE';
+          dead.hp = Math.max(1, Math.floor((dead.maxHp * 50) / 100));
+          dead.reviveCompleteTick = null;
+          ctx.emitVisualCue({
+            type: 'REWIND_RIPPLE',
+            pos: { x: dead.pos.x, y: dead.pos.y },
+            entityId: dead.entityId,
+            text: '坏档捞尸！',
+            durationTicks: 24,
+          });
+          return true;
+        }
+        return false;
+      },
+      forceRedraftPlayerCards: (count) => {
+        const limit = Math.min(count, this.draftCards.length);
+        for (let i = 0; i < limit; i += 1) {
+          this.replaceSingleCardSlot('PLAYER', i);
+        }
+      },
+    });
+
+    const tyrant = createBossTyrantContract({
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
+      isInEnemyAntiGimmickField: (entity) => this.isInEnemyAntiGimmickField(entity),
+    });
+
+    const loom = createBossLoomContract({
+      grantPlayerEnergy: (amount) => {
+        this.grantPlayerEnergy(amount);
+      },
+      rewindPlayerUnits: (rewindTicks) => {
+        const targets = this.entities.filter(
+          (entity) =>
+            entity.layer === 'BATTLEFIELD' &&
+            entity.faction === 'PLAYER' &&
+            entity.lifecycle !== 'DEAD' &&
+            entity.lifecycle !== 'ERASED' &&
+            entity.tier !== 'STRUCTURE',
+        );
+        if (targets.length === 0) return;
+        this.temporalBuffer.rewindEntities({
+          currentTick: this.currentTick,
+          rewindTicks,
+          targets,
+          ctx: this.ruleContext,
+          debtLedger: this.debtLedger,
+          getSoulAnchor: (id) => this.findSoulAnchorForEntity(id),
+          isReadOnlyBlocked: (entity) => this.isReadOnlyBlocked(entity),
+          setSameTickReviveBlocked: (id) => this.sameTickReviveBlocked.add(id),
+          settleDebtOnRewind: true,
+        });
+      },
+      forceShufflePlayerHand: () => {
+        if (this.draftCards.length > 1) {
+          this.draftCards = this.rng.shuffle(this.draftCards);
+        }
+      },
+    });
+
     this.bossContracts.set(landlady.config.id, landlady);
     this.bossContracts.set(hive.config.id, hive);
+    this.bossContracts.set(branch.config.id, branch);
+    this.bossContracts.set(tyrant.config.id, tyrant);
+    this.bossContracts.set(loom.config.id, loom);
     this.bossContracts.set(pseudoGod.config.id, pseudoGod);
     this.bossContracts.set(this.paradoxBoxController.contract.config.id, this.paradoxBoxController.contract);
     this.bossContracts.set(this.absoluteNumController.contract.config.id, this.absoluteNumController.contract);
@@ -882,6 +968,18 @@ export class BattleEngine {
       lockedUntilRound: 0,
       weakenedByConflict: false,
     });
+    return true;
+  }
+
+  getDeckUnitIds(): readonly UnitId[] {
+    return this.deckUnitIds.slice();
+  }
+
+  setDeckUnitIds(unitIds: readonly UnitId[]): boolean {
+    const unlockedIds = COLLECTIBLE_UNITS.map((unit) => unit.id);
+    const check = validateDeck(unitIds, unlockedIds, this.unitConfigs);
+    if (!check.valid) return false;
+    this.deckUnitIds = unitIds.slice();
     return true;
   }
 
@@ -978,6 +1076,36 @@ export class BattleEngine {
       this.draftCards = this.buildGuaranteedCards(['E02', 'A05', 'B04'], 'hive-init');
       this.startCombatPhase();
       this.spawnBoss('BOSS_HIVE');
+      return;
+    }
+
+    if (scenario === 'BOSS_BRANCH') {
+      this.mode = 'PVP_DUEL';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = this.buildGuaranteedCards(['B04', 'E06', 'A05'], 'branch-init');
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_BRANCH');
+      return;
+    }
+
+    if (scenario === 'BOSS_TYRANT') {
+      this.mode = 'PVP_DUEL';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = this.buildGuaranteedCards(['A06', 'C04', 'A01'], 'tyrant-init');
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_TYRANT');
+      return;
+    }
+
+    if (scenario === 'BOSS_LOOM') {
+      this.mode = 'PVP_DUEL';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = this.buildGuaranteedCards(['D06', 'E06', 'B03'], 'loom-init');
+      this.startCombatPhase();
+      this.spawnBoss('BOSS_LOOM');
       return;
     }
 
@@ -1199,6 +1327,9 @@ export class BattleEngine {
           next === 'PVP_STANDARD' ||
           next === 'BOSS_LANDLADY' ||
           next === 'BOSS_HIVE' ||
+          next === 'BOSS_BRANCH' ||
+          next === 'BOSS_TYRANT' ||
+          next === 'BOSS_LOOM' ||
           next === 'BOSS_PSEUDO_GOD' ||
           next === 'BOSS_PARADOX_BOX' ||
           next === 'BOSS_ABSOLUTE_NUM' ||
@@ -1284,8 +1415,17 @@ export class BattleEngine {
           this.enterPrepPhase();
         } else {
           this.enterDraftPhase();
-          if (this.activeScenario === 'BOSS_LANDLADY') {
-            this.spawnBoss('BOSS_LANDLADY');
+          if (
+            this.activeScenario === 'BOSS_LANDLADY' ||
+            this.activeScenario === 'BOSS_BRANCH' ||
+            this.activeScenario === 'BOSS_TYRANT' ||
+            this.activeScenario === 'BOSS_LOOM' ||
+            this.activeScenario === 'BOSS_HIVE' ||
+            this.activeScenario === 'BOSS_PSEUDO_GOD' ||
+            this.activeScenario === 'BOSS_PARADOX_BOX' ||
+            this.activeScenario === 'BOSS_ABSOLUTE_NUM'
+          ) {
+            this.spawnBoss(this.activeScenario);
           }
         }
         break;

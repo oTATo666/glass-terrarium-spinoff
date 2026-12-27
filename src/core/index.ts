@@ -4,6 +4,7 @@ export * from './TemporalBuffer';
 export * from './RulePipeline';
 export * from './UIScamController';
 export * from './SystemSlotEvaluator';
+export * from './MetaProfileStore';
 export * from './BattleEngine';
 export * from './units';
 export * from './bosses';

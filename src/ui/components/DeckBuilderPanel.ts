@@ -52,10 +52,18 @@ export class DeckBuilderPanel {
     );
     this.countEl = createEl(
       'div',
-      `font-size:11px;font-weight:700;color:${C.cyan};letter-spacing:0.5px;`,
+      `font-size:11px;font-weight:700;color:${C.cyan};letter-spacing:0.5px;margin-left:auto;`,
       '已选 0 / 6',
     );
-    header.append(this.summaryEl, this.countEl);
+    const closeBtn = createEl(
+      'button',
+      `padding:4px 9px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:${C.crimson};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};flex:none;`,
+      '关闭',
+    );
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('data-meta-action', 'CLOSE_META_PANEL');
+    closeBtn.addEventListener('click', () => this.onCommand({ type: 'CLOSE_META_PANEL' }));
+    header.append(this.summaryEl, this.countEl, closeBtn);
 
     const statusBar = createEl(
       'div',
