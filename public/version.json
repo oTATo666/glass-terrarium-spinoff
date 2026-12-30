@@ -1,0 +1,12 @@
+{
+  "version": "0.2.0",
+  "buildId": "20261230-mp1",
+  "releasedAt": "2026-12-30",
+  "minCompatibleProtocol": 1,
+  "forceReload": false,
+  "changelog": [
+    "新增邀请制 1v1 多人联机对战（邀请码/邀请链接、同机双开、无服务器 P2P、Cloudflare 中继）",
+    "新增在线检查更新与版本协议核验（支持一键刷新重载）",
+    "新增浏览器本地档案持久化与恶魔左轮俄罗斯轮盘"
+  ]
+}

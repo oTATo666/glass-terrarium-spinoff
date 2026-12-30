@@ -18,7 +18,13 @@ import { drawBossCutinPortrait, createCharacterPortraitCanvas } from '../art';
 import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 import { RevolverRoulettePanel } from './RevolverRoulettePanel';
 
-export type PortraitMetaTarget = 'TERMINAL' | 'COMPENDIUM' | 'DECK_BUILDER' | 'DEATH_GALLERY';
+export type PortraitMetaTarget =
+  | 'TERMINAL'
+  | 'COMPENDIUM'
+  | 'DECK_BUILDER'
+  | 'DEATH_GALLERY'
+  | 'MULTIPLAYER'
+  | 'UPDATE_CHECK';
 
 export interface PortraitHudOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
@@ -46,9 +52,11 @@ const ULTIMATE_BOSS_BUTTONS: readonly { id: string; label: string }[] = [
 ];
 
 const ARCHIVE_MENU_BUTTONS: readonly { target: PortraitMetaTarget; label: string }[] = [
+  { target: 'MULTIPLAYER', label: '🌐 邀请联机' },
   { target: 'COMPENDIUM', label: '📖 异常图鉴' },
   { target: 'DECK_BUILDER', label: '🃏 卡组构筑' },
   { target: 'DEATH_GALLERY', label: '🎐 陈列室' },
+  { target: 'UPDATE_CHECK', label: '🔄 检查更新' },
   { target: 'TERMINAL', label: '🖥 核验终端' },
 ];
 

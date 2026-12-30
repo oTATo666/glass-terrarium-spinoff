@@ -16,6 +16,8 @@ export interface MetaShellControllerOptions {
   readonly onStartScenario: (scenario: PlayScenarioId) => void;
   readonly onApplyDeck: (deckUnitIds: readonly UnitId[]) => void;
   readonly onOverlayChanged?: (open: boolean) => void;
+  readonly onOpenMultiplayer?: () => void;
+  readonly onCheckUpdate?: () => void;
 }
 
 /**
@@ -54,6 +56,10 @@ export class MetaShellController {
         if (action.type === 'START_SCENARIO') {
           this.closeAll();
           this.onStartScenario(action.scenario as PlayScenarioId);
+        } else if (action.type === 'OPEN_MULTIPLAYER') {
+          options.onOpenMultiplayer?.();
+        } else if (action.type === 'CHECK_UPDATE') {
+          options.onCheckUpdate?.();
         } else {
           this.openOverlay(action.target);
         }
@@ -170,6 +176,10 @@ export class MetaShellController {
         });
       }
     }
+  }
+
+  setUpdateBadge(hasUpdate: boolean, label?: string): void {
+    this.terminal.setUpdateBadge(hasUpdate, label);
   }
 
   private hideAllPanels(): void {

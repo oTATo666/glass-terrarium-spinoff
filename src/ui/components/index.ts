@@ -8,3 +8,5 @@ export * from './DeckBuilderPanel';
 export * from './DeathGalleryPanel';
 export * from './ArchiveTerminalSplash';
 export * from './RevolverRoulettePanel';
+export * from './InviteLobbyPanel';
+export * from './UpdateModalPanel';

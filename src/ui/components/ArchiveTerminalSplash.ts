@@ -1,11 +1,14 @@
 import type { PlayerProfileState } from '@/types';
+import { APP_VERSION } from '@/types';
 import { UNIT_CONFIG_MAP } from '@/data';
 import { createCharacterPortraitCanvas } from '../art';
 import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
 export type TerminalAction =
   | { readonly type: 'START_SCENARIO'; readonly scenario: string }
-  | { readonly type: 'OPEN_META'; readonly target: 'COMPENDIUM' | 'DECK_BUILDER' | 'DEATH_GALLERY' };
+  | { readonly type: 'OPEN_META'; readonly target: 'COMPENDIUM' | 'DECK_BUILDER' | 'DEATH_GALLERY' }
+  | { readonly type: 'OPEN_MULTIPLAYER' }
+  | { readonly type: 'CHECK_UPDATE' };
 
 export interface ArchiveTerminalSplashOptions {
   readonly onAction: (action: TerminalAction) => void;
@@ -47,6 +50,7 @@ export class ArchiveTerminalSplash {
   private readonly onAction: (action: TerminalAction) => void;
   private readonly statsEl: HTMLDivElement;
   private readonly deckRowEl: HTMLDivElement;
+  private readonly updateBtnEl: HTMLButtonElement;
 
   constructor(options: ArchiveTerminalSplashOptions) {
     this.onAction = options.onAction;
@@ -118,7 +122,16 @@ export class ArchiveTerminalSplash {
     pvpBtn.addEventListener('click', () =>
       this.onAction({ type: 'START_SCENARIO', scenario: 'PVP_STANDARD' }),
     );
-    ctaWrap.append(siegeBtn, pvpBtn);
+
+    const mpBtn = createEl(
+      'button',
+      `width:100%;padding:9px 10px;border:1.5px solid ${C.purple};background:linear-gradient(90deg,#251442,#3b1d63,#251442);color:#f3e5ff;font-family:inherit;font-size:11.5px;font-weight:700;letter-spacing:0.8px;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),2px 2px 0 ${C.bgDeep};`,
+      '🌐 多人联机对战（邀请制 1v1）',
+    );
+    mpBtn.type = 'button';
+    mpBtn.addEventListener('click', () => this.onAction({ type: 'OPEN_MULTIPLAYER' }));
+
+    ctaWrap.append(siegeBtn, mpBtn, pvpBtn);
 
     // 局外三面板快捷栏
     const metaRow = createEl('div', 'margin-top:10px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;');
@@ -171,9 +184,19 @@ export class ArchiveTerminalSplash {
 
     const footer = createEl(
       'div',
-      `margin-top:10px;text-align:center;font-size:9px;color:${C.textMuted};`,
-      '提示：对局内顶部「📂档案▾」可随时返回核验终端 / 图鉴 / 卡组构筑',
+      'margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:9px;color:' +
+        C.textMuted +
+        ';',
     );
+    footer.append(createEl('span', '', '提示：对局内「📂档案▾」可随时进联机/图鉴'));
+    this.updateBtnEl = createEl(
+      'button',
+      `flex:none;padding:3px 7px;border:1px solid ${C.cyanDim};background:${C.bgPanel};color:${C.cyan};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;white-space:nowrap;`,
+      `v${APP_VERSION} · 🔄 检查更新`,
+    );
+    this.updateBtnEl.type = 'button';
+    this.updateBtnEl.addEventListener('click', () => this.onAction({ type: 'CHECK_UPDATE' }));
+    footer.append(this.updateBtnEl);
 
     const topGroup = createEl('div', '');
     topGroup.append(hero, profileCard, ctaWrap, metaRow, bossBox);
@@ -199,6 +222,18 @@ export class ArchiveTerminalSplash {
       const icon = createCharacterPortraitCanvas(cfg?.spriteId ?? unitId, 22);
       chip.append(icon, createEl('span', '', cfg?.name ?? unitId));
       this.deckRowEl.append(chip);
+    }
+  }
+
+  setUpdateBadge(hasUpdate: boolean, label?: string): void {
+    if (hasUpdate) {
+      this.updateBtnEl.style.borderColor = C.gold;
+      this.updateBtnEl.style.color = C.gold;
+      this.updateBtnEl.textContent = label ?? `🆕 v${APP_VERSION} 发现新版本`;
+    } else {
+      this.updateBtnEl.style.borderColor = C.cyanDim;
+      this.updateBtnEl.style.color = C.cyan;
+      this.updateBtnEl.textContent = label ?? `v${APP_VERSION} · 🔄 检查更新`;
     }
   }
 

@@ -7,3 +7,4 @@ export * from './system';
 export * from './platform';
 export * from './meta';
 export * from './sprite';
+export * from './network';

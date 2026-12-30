@@ -1,8 +1,16 @@
 import { BattleEngine, MetaProfileStore, type PlayScenarioId } from '@/core';
-import { createDouyinMockAdapter } from '@/mocks/douyinMock';
-import { TICK_MS } from '@/types';
+import { createWebPlatformAdapter } from '@/mocks/webPlatform';
+import {
+  MultiplayerSession,
+  applyAppUpdate,
+  checkForAppUpdate,
+  readInviteCodeFromUrl,
+} from '@/network';
+import type { UpdateCheckResult } from '@/types';
+import { APP_BUILD_ID, APP_VERSION, TICK_MS } from '@/types';
 import { MetaShellController } from '@/ui/MetaShellController';
 import { WebCanvasRenderer } from '@/ui/WebCanvasRenderer';
+import { InviteLobbyPanel, UpdateModalPanel } from '@/ui/components';
 
 const canvas = document.getElementById('battle-canvas') as HTMLCanvasElement | null;
 const hudRoot = document.getElementById('hud-root');
@@ -10,7 +18,7 @@ const debugToggle = document.getElementById('debug-toggle') as HTMLButtonElement
 const debugDrawer = document.getElementById('debug-drawer');
 
 if (canvas && hudRoot) {
-  const platform = createDouyinMockAdapter();
+  const platform = createWebPlatformAdapter();
   const profileStore = new MetaProfileStore(platform);
   const engine = new BattleEngine({
     seed: 20261226,
@@ -32,56 +40,230 @@ if (canvas && hudRoot) {
   let paused = false;
   let lastTimestampMs: number | null = null;
   let accumulatorMs = 0;
+  let inviteLobbyOpen = false;
+  let latestUpdateResult: UpdateCheckResult = {
+    status: 'IDLE',
+    currentVersion: APP_VERSION,
+    currentBuildId: APP_BUILD_ID,
+    remoteVersion: null,
+    remoteBuildId: null,
+    changelog: [],
+    forceReload: false,
+    message: '点击「立即检查」向 /version.json 检查是否有新版本发布。',
+  };
 
   const metaEl = document.createElement('div');
   metaEl.className = 'dbg-meta';
 
+  const onlineBadgeEl = document.createElement('div');
+  onlineBadgeEl.style.cssText =
+    'position:absolute;left:50%;bottom:168px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:3px 8px;border:1.5px solid #ffd166;background:rgba(24,14,42,0.94);color:#ffd166;font-size:9px;font-weight:700;z-index:20;pointer-events:auto;white-space:nowrap;';
+  const onlineBadgeText = document.createElement('span');
+  const onlineLeaveBtn = document.createElement('button');
+  onlineLeaveBtn.type = 'button';
+  onlineLeaveBtn.textContent = '退出';
+  onlineLeaveBtn.style.cssText =
+    'padding:1px 5px;border:1px solid #ff2e55;background:#3a0d1d;color:#ffd0da;font-family:inherit;font-size:8.5px;font-weight:700;cursor:pointer;';
+  onlineBadgeEl.append(onlineBadgeText, onlineLeaveBtn);
+
+  const getCurrentSnapshot = () =>
+    multiplayer.isInMatch()
+      ? engine.getRenderSnapshot(multiplayer.getLocalFaction())
+      : engine.getRenderSnapshot();
+
   function updateDebugPanel(): void {
-    const snap = engine.getRenderSnapshot();
+    const snap = getCurrentSnapshot();
     const pool = engine.getPoolStats();
     const profile = profileStore.getState();
+    const mpSnap = multiplayer.getSnapshot();
     metaEl.textContent =
+      `版本: v${APP_VERSION} (${APP_BUILD_ID})\n` +
       `场景: ${engine.getScenario()} | 阶段: ${snap.hud.phase}\n` +
       `Tick: ${snap.tick} | 回合: ${snap.hud.round} | 实体: ${snap.entities.length}\n` +
       `基地: ${snap.hud.player.hp}/${snap.hud.player.maxHp} vs ${snap.hud.enemy.hp}/${snap.hud.enemy.maxHp}\n` +
+      `联机: ${mpSnap.state} ${mpSnap.inviteCode || '-'} (T${mpSnap.turn}${mpSnap.desyncDetected ? ' 失步!' : ''})\n` +
       `能量: ${snap.hud.player.deployEnergy ?? 0}/${snap.hud.player.deployEnergyMax ?? 100} | 死亡: ${profile.totalDeaths}\n` +
       `对象池: active=${pool.active} pooled=${pool.pooled} alloc=${pool.allocated}`;
+
+    if (multiplayer.isInMatch()) {
+      onlineBadgeEl.style.display = 'flex';
+      const roleLabel = mpSnap.role === 'HOST' ? '房主' : '受邀方';
+      onlineBadgeText.textContent = mpSnap.desyncDetected
+        ? `⚠ 房 ${mpSnap.inviteCode} 同步差异`
+        : `🟢 联机房 ${mpSnap.inviteCode} · ${roleLabel}`;
+    } else {
+      onlineBadgeEl.style.display = 'none';
+    }
   }
 
-  const metaShell = new MetaShellController({
-    store: profileStore,
-    onStartScenario: (scenario) => {
-      engine.startScenario(scenario);
-      const snap = engine.getRenderSnapshot();
-      metaShell.syncFromSnapshot(snap, engine.getNarrativeLog());
-      renderer.render(snap);
-      updateDebugPanel();
-    },
-    onApplyDeck: (deckIds) => {
-      engine.setDeckUnitIds(deckIds);
-      const snap = engine.getRenderSnapshot();
-      renderer.render(snap);
-      updateDebugPanel();
-    },
-  });
-
   function renderAndSync(): void {
-    const snap = engine.getRenderSnapshot();
-    metaShell.syncFromSnapshot(snap, engine.getNarrativeLog());
+    const snap = getCurrentSnapshot();
+    if (!multiplayer.isInMatch()) {
+      metaShell.syncFromSnapshot(snap, engine.getNarrativeLog());
+    }
     renderer.render(snap);
     updateDebugPanel();
   }
 
+  const multiplayer = new MultiplayerSession({
+    onSnapshot: (mpSnap) => {
+      if (inviteLobbyOpen) {
+        inviteLobby.render(mpSnap);
+      }
+      updateDebugPanel();
+    },
+    onMatchStart: (cfg) => {
+      engine.startOnlineMatch(cfg);
+      inviteLobbyOpen = false;
+      inviteLobby.hide();
+      metaShell.closeAll();
+      renderAndSync();
+    },
+  });
+
+  const inviteLobby = new InviteLobbyPanel({
+    onCreateRoom: ({ mode, nickname, relayUrl }) => {
+      void multiplayer.createRoom({
+        mode,
+        nickname,
+        relayUrl,
+        deckUnitIds: profileStore.getState().selectedDeckUnitIds,
+      });
+    },
+    onJoinRoom: ({ mode, nickname, inviteCode, relayUrl }) => {
+      multiplayer.joinRoom({
+        mode,
+        nickname,
+        inviteCode,
+        relayUrl,
+        deckUnitIds: profileStore.getState().selectedDeckUnitIds,
+      });
+    },
+    onJoinWithOffer: ({ offerToken, nickname }) => {
+      void multiplayer.joinWithP2POffer(
+        offerToken,
+        nickname,
+        profileStore.getState().selectedDeckUnitIds,
+      );
+    },
+    onAcceptAnswer: (answerToken) => {
+      void multiplayer.acceptP2PAnswer(answerToken);
+    },
+    onToggleReady: () => multiplayer.toggleReady(),
+    onStartMatch: () => {
+      multiplayer.startMatch();
+    },
+    onLeaveRoom: () => {
+      multiplayer.leaveRoom();
+      inviteLobby.render(multiplayer.getSnapshot());
+      if (engine.getScenario() === 'PVP_ONLINE') {
+        engine.startScenario('SIEGE_NIGHTMARE');
+      }
+      renderAndSync();
+    },
+    onClose: () => {
+      inviteLobbyOpen = false;
+      inviteLobby.hide();
+    },
+  });
+
+  onlineLeaveBtn.addEventListener('click', () => {
+    multiplayer.leaveRoom();
+    engine.startScenario('SIEGE_NIGHTMARE');
+    renderAndSync();
+  });
+
+  const runUpdateCheck = async (showModal: boolean): Promise<void> => {
+    if (showModal) {
+      latestUpdateResult = {
+        ...latestUpdateResult,
+        status: 'CHECKING',
+        message: '正在向 /version.json 检查更新…',
+      };
+      updateModal.render(latestUpdateResult);
+    }
+    const result = await checkForAppUpdate();
+    latestUpdateResult = result;
+    const hasNew =
+      result.status === 'UPDATE_AVAILABLE' || result.status === 'PROTOCOL_OUTDATED';
+    metaShell.setUpdateBadge(
+      hasNew,
+      hasNew ? `🆕 发现 v${result.remoteVersion}` : `v${APP_VERSION} · 🔄 检查更新`,
+    );
+    if (showModal) {
+      updateModal.render(result);
+    }
+  };
+
+  const updateModal = new UpdateModalPanel({
+    onCheckNow: () => {
+      void runUpdateCheck(true);
+    },
+    onApplyUpdate: () => {
+      void applyAppUpdate();
+    },
+    onClose: () => {
+      updateModal.hide();
+    },
+  });
+
+  const metaShell = new MetaShellController({
+    store: profileStore,
+    onStartScenario: (scenario) => {
+      if (multiplayer.isInMatch()) {
+        multiplayer.leaveRoom();
+      }
+      engine.startScenario(scenario);
+      renderAndSync();
+    },
+    onApplyDeck: (deckIds) => {
+      engine.setDeckUnitIds(deckIds);
+      multiplayer.updateLocalDeck(deckIds);
+      renderAndSync();
+    },
+    onOpenMultiplayer: () => {
+      inviteLobbyOpen = true;
+      inviteLobby.render(multiplayer.getSnapshot());
+    },
+    onCheckUpdate: () => {
+      void runUpdateCheck(true);
+    },
+  });
+
   renderer.setOpenMetaHandler((target) => {
-    metaShell.openOverlay(target);
+    if (target === 'MULTIPLAYER') {
+      inviteLobbyOpen = true;
+      inviteLobby.render(multiplayer.getSnapshot());
+    } else if (target === 'UPDATE_CHECK') {
+      void runUpdateCheck(true);
+    } else {
+      metaShell.openOverlay(target);
+    }
   });
 
   renderer.mount((cmd) => {
+    if (multiplayer.isInMatch()) {
+      multiplayer.queueLocalCommand(cmd);
+      return;
+    }
     engine.dispatchCommand(cmd);
     renderAndSync();
   });
+
   metaShell.mount(hudRoot);
+  hudRoot.append(onlineBadgeEl, inviteLobby.element, updateModal.element);
   metaShell.openOverlay('TERMINAL');
+
+  // 检查是否从 ?invite=XXXXXX 分享链接进入，若是则自动打开邀请联机大厅并预填邀请码
+  const urlInviteCode = readInviteCodeFromUrl(window.location.search);
+  if (urlInviteCode) {
+    inviteLobby.prefillInviteCode(urlInviteCode);
+    inviteLobbyOpen = true;
+    inviteLobby.render(multiplayer.getSnapshot());
+  }
+
+  // 启动时静默检查一次在线更新
+  void runUpdateCheck(false);
 
   if (debugToggle && debugDrawer) {
     debugToggle.addEventListener('click', () => {
@@ -96,7 +278,7 @@ if (canvas && hudRoot) {
   if (debugDrawer) {
     const title = document.createElement('div');
     title.className = 'dbg-title';
-    title.textContent = 'Phase 1.5 调试抽屉';
+    title.textContent = '调试抽屉';
 
     const scenarioLabel = document.createElement('div');
     scenarioLabel.className = 'dbg-group-label';
@@ -124,9 +306,9 @@ if (canvas && hudRoot) {
       btn.className = 'dbg-btn';
       btn.textContent = item.label;
       btn.addEventListener('click', () => {
+        if (multiplayer.isInMatch()) multiplayer.leaveRoom();
         engine.startScenario(item.id);
-        renderer.render(engine.getRenderSnapshot());
-        updateDebugPanel();
+        renderAndSync();
       });
       scenarioGrid.append(btn);
     }
@@ -162,18 +344,34 @@ if (canvas && hudRoot) {
       btn.textContent = item.label;
       btn.addEventListener('click', () => {
         engine.debugTriggerScam(item.type);
-        renderer.render(engine.getRenderSnapshot());
-        updateDebugPanel();
+        renderAndSync();
       });
       scamGrid.append(btn);
     }
 
     const loopLabel = document.createElement('div');
     loopLabel.className = 'dbg-group-label';
-    loopLabel.textContent = '帧循环控制';
+    loopLabel.textContent = '联机 / 更新 / 帧循环';
 
     const loopGrid = document.createElement('div');
     loopGrid.className = 'dbg-grid';
+
+    const mpBtn = document.createElement('button');
+    mpBtn.type = 'button';
+    mpBtn.className = 'dbg-btn';
+    mpBtn.textContent = '🌐 邀请联机';
+    mpBtn.addEventListener('click', () => {
+      inviteLobbyOpen = true;
+      inviteLobby.render(multiplayer.getSnapshot());
+    });
+
+    const updateBtn = document.createElement('button');
+    updateBtn.type = 'button';
+    updateBtn.className = 'dbg-btn';
+    updateBtn.textContent = '🔄 检查更新';
+    updateBtn.addEventListener('click', () => {
+      void runUpdateCheck(true);
+    });
 
     const pauseBtn = document.createElement('button');
     pauseBtn.type = 'button';
@@ -190,8 +388,7 @@ if (canvas && hudRoot) {
     stepBtn.textContent = '单步 +1 Tick';
     stepBtn.addEventListener('click', () => {
       engine.stepTick();
-      renderer.render(engine.getRenderSnapshot());
-      updateDebugPanel();
+      renderAndSync();
     });
 
     const sysLabel = document.createElement('div');
@@ -212,8 +409,7 @@ if (canvas && hudRoot) {
       btn.textContent = preset.label;
       btn.addEventListener('click', () => {
         for (const id of preset.ids) engine.equipSystem(id);
-        renderer.render(engine.getRenderSnapshot());
-        updateDebugPanel();
+        renderAndSync();
       });
       sysGrid.append(btn);
     }
@@ -238,7 +434,7 @@ if (canvas && hudRoot) {
 
     sysGrid.append(addDeathBtn, openTermBtn);
 
-    loopGrid.append(pauseBtn, stepBtn);
+    loopGrid.append(mpBtn, updateBtn, pauseBtn, stepBtn);
     debugDrawer.replaceChildren(
       title,
       metaEl,
@@ -253,8 +449,7 @@ if (canvas && hudRoot) {
     );
   }
 
-  renderer.render(engine.getRenderSnapshot());
-  updateDebugPanel();
+  renderAndSync();
 
   // 使用 requestAnimationFrame 回调参数计算 dt，严禁调用 performance.now() / Date.now()
   const frameLoop = (timestampMs: number): void => {
@@ -265,13 +460,25 @@ if (canvas && hudRoot) {
     lastTimestampMs = timestampMs;
     const clampedDelta = Math.max(0, Math.min(200, rawDelta));
 
-    if (!paused && !metaShell.isOverlayOpen()) {
+    if (!paused && !metaShell.isOverlayOpen() && !inviteLobbyOpen) {
       accumulatorMs += clampedDelta;
       let stepped = false;
-      while (accumulatorMs >= TICK_MS) {
-        engine.stepTick();
-        accumulatorMs -= TICK_MS;
-        stepped = true;
+      if (multiplayer.isInMatch()) {
+        while (accumulatorMs >= TICK_MS * 2) {
+          const advanced = multiplayer.advanceStep(engine);
+          if (!advanced) {
+            accumulatorMs = Math.min(accumulatorMs, TICK_MS * 2);
+            break;
+          }
+          accumulatorMs -= TICK_MS * 2;
+          stepped = true;
+        }
+      } else {
+        while (accumulatorMs >= TICK_MS) {
+          engine.stepTick();
+          accumulatorMs -= TICK_MS;
+          stepped = true;
+        }
       }
       if (stepped) {
         renderAndSync();

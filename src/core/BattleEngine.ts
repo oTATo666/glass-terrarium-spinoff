@@ -68,6 +68,7 @@ import {
   LOGICAL_WIDTH,
   MAX_HEARTS,
   MAX_SYSTEM_SLOTS,
+  MIRROR_SUM_Y,
   REFRESH_DRAFT_ENERGY_COST,
   REWIND_WINDOW_TICKS,
   ROULETTE_CHAMBER_COUNT,
@@ -121,6 +122,7 @@ import {
 export type PlayScenarioId =
   | 'SIEGE_NIGHTMARE'
   | 'PVP_STANDARD'
+  | 'PVP_ONLINE'
   | 'BOSS_LANDLADY'
   | 'BOSS_HIVE'
   | 'BOSS_BRANCH'
@@ -479,6 +481,13 @@ export class BattleEngine {
   private phase: BattlePhase = 'PREP';
   private activeScenario: PlayScenarioId = 'SIEGE_NIGHTMARE';
   private deckUnitIds: UnitId[];
+  private enemyDeckUnitIds: UnitId[] = DEFAULT_DECK.slice();
+  private enemyOverheatStacks = 0;
+  private enemyOverheatExpiresTick = 0;
+  private enemyEnergyLockTicks = 0;
+  private enemyRedactionUsesRemaining = 1;
+  private enemyOverdraftUsesRemaining = 1;
+  private enemyRedactionActiveUntilTick = 0;
 
   private nextEntityId = 1;
   private nextZoneId = 1;
@@ -999,6 +1008,180 @@ export class BattleEngine {
     return true;
   }
 
+  setEnemyDeckUnitIds(unitIds: readonly UnitId[]): boolean {
+    const unlockedIds = COLLECTIBLE_UNITS.map((unit) => unit.id);
+    const check = validateDeck(unitIds, unlockedIds, this.unitConfigs);
+    if (!check.valid) return false;
+    this.enemyDeckUnitIds = unitIds.slice();
+    return true;
+  }
+
+  /** 启动 1v1 对称联机对局（双端必须传入完全相同的 seed 与双方卡组） */
+  startOnlineMatch(config: {
+    readonly seed: number;
+    readonly hostDeckUnitIds: readonly UnitId[];
+    readonly guestDeckUnitIds: readonly UnitId[];
+  }): void {
+    const unlockedIds = COLLECTIBLE_UNITS.map((unit) => unit.id);
+    const hostCheck = validateDeck(config.hostDeckUnitIds, unlockedIds, this.unitConfigs);
+    const guestCheck = validateDeck(config.guestDeckUnitIds, unlockedIds, this.unitConfigs);
+    this.deckUnitIds = hostCheck.valid ? config.hostDeckUnitIds.slice() : DEFAULT_DECK.slice();
+    this.enemyDeckUnitIds = guestCheck.valid
+      ? config.guestDeckUnitIds.slice()
+      : DEFAULT_DECK.slice();
+    this.startScenario('PVP_ONLINE', config.seed);
+  }
+
+  /** 计算确定性 32 位 FNV-1a 状态校验哈希（供帧同步失步检测） */
+  computeStateHash(): number {
+    let hash = 0x811c9dc5;
+    const mixInt = (n: number): void => {
+      const v = n | 0;
+      hash ^= v & 0xff;
+      hash = Math.imul(hash, 0x01000193);
+      hash ^= (v >>> 8) & 0xff;
+      hash = Math.imul(hash, 0x01000193);
+      hash ^= (v >>> 16) & 0xff;
+      hash = Math.imul(hash, 0x01000193);
+      hash ^= (v >>> 24) & 0xff;
+      hash = Math.imul(hash, 0x01000193);
+    };
+    const phaseCode =
+      this.phase === 'PREP'
+        ? 1
+        : this.phase === 'DRAFT'
+          ? 2
+          : this.phase === 'COMBAT'
+            ? 3
+            : this.phase === 'BOSS_INTERVENTION'
+              ? 4
+              : this.phase === 'ROUND_RESULT'
+                ? 5
+                : 6;
+    mixInt(this.currentTick);
+    mixInt(this.round);
+    mixInt(phaseCode);
+    mixInt(this.playerBaseHp);
+    mixInt(this.enemyBaseHp);
+    mixInt(this.playerDeployEnergy);
+    mixInt(this.enemyDeployEnergy);
+    mixInt(this.rng.getState().callCount);
+
+    const active = this.entities
+      .filter(
+        (entity) =>
+          entity.layer === 'BATTLEFIELD' &&
+          (entity.lifecycle === 'ALIVE' || entity.lifecycle === 'REVIVING'),
+      )
+      .slice()
+      .sort((a, b) => a.entityId - b.entityId);
+    mixInt(active.length);
+    for (const entity of active) {
+      mixInt(entity.entityId);
+      mixInt(entity.hp);
+      mixInt(entity.pos.x);
+      mixInt(entity.pos.y);
+      mixInt(entity.faction === 'PLAYER' ? 1 : entity.faction === 'ENEMY' ? 2 : 3);
+    }
+    return hash >>> 0;
+  }
+
+  /** 按阵营分发指令（联机对称 1v1 专用；PLAYER 与既有单机入口完全一致） */
+  dispatchFactionCommand(faction: PlayableFaction, cmd: PlayerCommand): void {
+    if (faction === 'PLAYER') {
+      this.dispatchCommand(cmd);
+      return;
+    }
+
+    switch (cmd.type) {
+      case 'DEPLOY_CARD': {
+        if (this.phase === 'PREP') {
+          this.startCombatPhase();
+        }
+        if (this.phase !== 'COMBAT') return;
+        const idx = this.enemyHandCards.findIndex((card) => card.cardId === cmd.cardId);
+        if (idx < 0) return;
+        const card = this.enemyHandCards[idx];
+        const baseCost = card.cost ?? DEFAULT_CARD_COST;
+        const tax = this.enemyOverheatStacks * DEPLOY_OVERHEAT_TAX_PER_STACK;
+        const actualCost = baseCost + tax;
+        if (this.enemyDeployEnergy < actualCost) return;
+        this.enemyDeployEnergy = Math.max(0, this.enemyDeployEnergy - actualCost);
+        this.enemyOverheatStacks = Math.min(
+          DEPLOY_OVERHEAT_MAX_STACKS,
+          this.enemyOverheatStacks + 1,
+        );
+        this.enemyOverheatExpiresTick = this.currentTick + DEPLOY_OVERHEAT_DURATION_TICKS;
+        this.deployCardImmediately('ENEMY', card, cmd.deployX, cmd.deployY);
+        this.replaceSingleCardSlot('ENEMY', idx);
+        break;
+      }
+
+      case 'REFRESH_DRAFT': {
+        if (this.phase !== 'COMBAT' && this.phase !== 'PREP') return;
+        if (this.phase === 'COMBAT') {
+          if (this.enemyDeployEnergy < REFRESH_DRAFT_ENERGY_COST) return;
+          this.enemyDeployEnergy = Math.max(0, this.enemyDeployEnergy - REFRESH_DRAFT_ENERGY_COST);
+        }
+        this.enemyHandCards = this.generateCardsForFaction('ENEMY');
+        break;
+      }
+
+      case 'USE_DESK_TOOL': {
+        if (this.phase !== 'COMBAT' && this.phase !== 'PREP') return;
+        if (cmd.toolId === 'REDACTION') {
+          if (this.enemyRedactionUsesRemaining <= 0) return;
+          this.enemyRedactionUsesRemaining -= 1;
+          for (const unit of this.entities) {
+            if (unit.lifecycle !== 'ALIVE' || unit.layer !== 'BATTLEFIELD') continue;
+            if (unit.faction !== 'PLAYER') continue;
+            this.ruleContext.removeStatus(unit.entityId, 'BUFF_HASTE');
+            this.ruleContext.removeStatus(unit.entityId, 'HP_LOCKED');
+            this.ruleContext.removeStatus(unit.entityId, 'DISGUISED');
+            if (unit.tier !== 'BOSS') {
+              this.ruleContext.removeStatus(unit.entityId, 'INVINCIBLE');
+            }
+            if (unit.tier === 'BOSS' || unit.tier === 'ELITE') {
+              this.ruleContext.applyStatus(unit.entityId, {
+                type: 'SILENCED',
+                sourceEntityId: null,
+                expiresTick: this.currentTick + DESK_TOOL_REDACTION_DURATION_TICKS,
+                value: 1,
+                stacks: 1,
+              });
+            }
+          }
+          this.enemyRedactionActiveUntilTick =
+            this.currentTick + DESK_TOOL_REDACTION_DURATION_TICKS;
+          this.ruleContext.emitVisualCue({
+            type: 'REDACTION_SLASH',
+            pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 6000 },
+            durationTicks: 24,
+          });
+        } else if (cmd.toolId === 'OVERDRAFT') {
+          if (this.enemyOverdraftUsesRemaining <= 0) return;
+          this.enemyOverdraftUsesRemaining -= 1;
+          this.enemyDeployEnergy = Math.min(
+            DEPLOY_ENERGY_MAX,
+            this.enemyDeployEnergy + DESK_TOOL_OVERDRAFT_AMOUNT,
+          );
+          this.enemyEnergyLockTicks = DESK_TOOL_OVERDRAFT_LOCK_TICKS;
+          this.enemyEnergyRegenAcc = 0;
+        }
+        break;
+      }
+
+      case 'START_COMBAT_NOW':
+      case 'START_NEXT_ROUND': {
+        this.dispatchCommand(cmd);
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
   setEnemyOwnedSystemsForTest(systemIds: readonly SystemId[]): void {
     this.enemyOwnedSystemIds = systemIds.slice();
   }
@@ -1074,6 +1257,16 @@ export class BattleEngine {
       this.playerArmyRoster = [];
       this.enemyArmyRoster = ['B01', 'C02', 'D02'];
       this.enterDraftPhase();
+      return;
+    }
+
+    if (scenario === 'PVP_ONLINE') {
+      this.mode = 'PVP_DUEL';
+      this.playerArmyRoster = [];
+      this.enemyArmyRoster = [];
+      this.draftCards = [];
+      this.enemyHandCards = [];
+      this.startCombatPhase();
       return;
     }
 
@@ -1525,16 +1718,25 @@ export class BattleEngine {
       this.playerDeployEnergy = playerRegen.energy;
       this.playerEnergyRegenAcc = playerRegen.acc;
     }
-    const enemyRegen = this.stepEnergyRegen(this.enemyDeployEnergy, this.enemyEnergyRegenAcc);
-    this.enemyDeployEnergy = enemyRegen.energy;
-    this.enemyEnergyRegenAcc = enemyRegen.acc;
+    if (this.enemyOverheatStacks > 0 && this.currentTick >= this.enemyOverheatExpiresTick) {
+      this.enemyOverheatStacks -= 1;
+      this.enemyOverheatExpiresTick =
+        this.enemyOverheatStacks > 0 ? this.currentTick + DEPLOY_OVERHEAT_DURATION_TICKS : 0;
+    }
+    if (this.enemyEnergyLockTicks > 0) {
+      this.enemyEnergyLockTicks -= 1;
+    } else {
+      const enemyRegen = this.stepEnergyRegen(this.enemyDeployEnergy, this.enemyEnergyRegenAcc);
+      this.enemyDeployEnergy = enemyRegen.energy;
+      this.enemyEnergyRegenAcc = enemyRegen.acc;
+    }
     if (this.playerPulseFlashTicks > 0) this.playerPulseFlashTicks -= 1;
     if (this.enemyPulseFlashTicks > 0) this.enemyPulseFlashTicks -= 1;
 
-    // 2b) 阴间围城按波次释放敌潮与主动 UI 诈骗；标准对推走敌方实时 AI 派兵
+    // 2b) 阴间围城按波次释放敌潮与主动 UI 诈骗；标准对推走敌方实时 AI 派兵；联机模式双方纯手动
     if (this.activeScenario === 'SIEGE_NIGHTMARE') {
       this.stepSiegeNightmareWaves();
-    } else {
+    } else if (this.activeScenario !== 'PVP_ONLINE') {
       this.stepEnemyRealtimeDeploy();
     }
 
@@ -1622,8 +1824,8 @@ export class BattleEngine {
     this.checkCombatEnd();
   }
 
-  /** 导出单帧完整渲染快照（Web Canvas 与未来 Cocos 3.x 共用） */
-  getRenderSnapshot(): RenderSnapshot {
+  /** 导出单帧完整渲染快照（支持联机双方对称视角投影，默认 PLAYER 与既有行为完全一致） */
+  getRenderSnapshot(viewerFaction: PlayableFaction = 'PLAYER'): RenderSnapshot {
     const entities: EntityRenderItem[] = this.entities
       .filter((entity) => entity.lifecycle === 'ALIVE' || entity.lifecycle === 'REVIVING')
       .map((entity) => {
@@ -1779,7 +1981,7 @@ export class BattleEngine {
       screenShakeTicks: Math.max(0, this.screenShakeUntilTick - this.currentTick),
     };
 
-    return {
+    const baseSnapshot: RenderSnapshot = {
       tick: this.currentTick,
       entities,
       zones: this.zones.filter((zone) => isZoneActive(zone, this.currentTick)),
@@ -1788,6 +1990,82 @@ export class BattleEngine {
       settlement: this.settlement,
       paradoxRooms: bossState?.paradoxRooms ? bossState.paradoxRooms.slice() : undefined,
       powerPylons: bossState?.powerPylons ? bossState.powerPylons.slice() : undefined,
+    };
+
+    if (viewerFaction === 'PLAYER') {
+      return baseSnapshot;
+    }
+
+    const flipFaction = (f: Faction): Faction =>
+      f === 'PLAYER' ? 'ENEMY' : f === 'ENEMY' ? 'PLAYER' : f;
+    const mirrorY = (y: number): number => MIRROR_SUM_Y - y;
+
+    const mirroredEntities: EntityRenderItem[] = baseSnapshot.entities.map((entity) => ({
+      ...entity,
+      faction: flipFaction(entity.faction),
+      pos: { x: entity.pos.x, y: mirrorY(entity.pos.y) },
+    }));
+    const mirroredZones: ZoneState[] = baseSnapshot.zones.map((zone) => ({
+      ...zone,
+      faction: flipFaction(zone.faction),
+      center: { x: zone.center.x, y: mirrorY(zone.center.y) },
+    }));
+    const mirroredCues: VisualCueEvent[] = baseSnapshot.visualCues.map((cue) => ({
+      ...cue,
+      type:
+        cue.type === 'PLAYER_DROP'
+          ? 'ENEMY_RIFT'
+          : cue.type === 'ENEMY_RIFT'
+            ? 'PLAYER_DROP'
+            : cue.type,
+      pos: cue.pos ? { x: cue.pos.x, y: mirrorY(cue.pos.y) } : undefined,
+    }));
+
+    const enemyDeskTools: DeskToolView[] = [
+      {
+        toolId: 'REDACTION',
+        label: '红笔划掉',
+        usesRemaining: this.enemyRedactionUsesRemaining,
+        cooldownTicks: 0,
+        activeTicks: Math.max(0, this.enemyRedactionActiveUntilTick - this.currentTick),
+      },
+      {
+        toolId: 'OVERDRAFT',
+        label: '透支+45',
+        usesRemaining: this.enemyOverdraftUsesRemaining,
+        cooldownTicks: 0,
+        activeTicks: this.enemyEnergyLockTicks,
+      },
+    ];
+
+    const mirroredSettlement: RoundSettlementView | null = baseSnapshot.settlement
+      ? {
+          ...baseSnapshot.settlement,
+          didWin: !baseSnapshot.settlement.didWin,
+          playerHearts: baseSnapshot.settlement.enemyHearts,
+          enemyHearts: baseSnapshot.settlement.playerHearts,
+        }
+      : null;
+
+    return {
+      ...baseSnapshot,
+      entities: mirroredEntities,
+      zones: mirroredZones,
+      visualCues: mirroredCues,
+      hud: {
+        ...baseSnapshot.hud,
+        player: { ...baseSnapshot.hud.enemy, label: '我方温室' },
+        enemy: { ...baseSnapshot.hud.player, label: '对手温室' },
+        draftCards: this.enemyHandCards.slice(),
+        deployOverheatStacks: this.enemyOverheatStacks,
+        deployOverheatTicks:
+          this.enemyOverheatStacks > 0
+            ? Math.max(0, this.enemyOverheatExpiresTick - this.currentTick)
+            : 0,
+        energyLockTicks: this.enemyEnergyLockTicks,
+        deskTools: enemyDeskTools,
+      },
+      settlement: mirroredSettlement,
     };
   }
 
@@ -2123,7 +2401,10 @@ export class BattleEngine {
     if (this.activeScenario === 'SIEGE_NIGHTMARE') {
       // 阴间围城：开战瞬间立刻放出第 1 小波，压迫感拉满
       this.stepSiegeNightmareWaves();
-    } else if (this.mode === 'PVP_DUEL' || this.activeScenario === 'BOSS_LANDLADY') {
+    } else if (
+      this.activeScenario !== 'PVP_ONLINE' &&
+      (this.mode === 'PVP_DUEL' || this.activeScenario === 'BOSS_LANDLADY')
+    ) {
       const eList = this.enemyArmyRoster.slice(0, 4);
       eList.forEach((unitId, index) => {
         const col = index % 4;
@@ -2701,7 +2982,12 @@ export class BattleEngine {
     for (const id of roster) {
       boardCounts[id] = (boardCounts[id] ?? 0) + 1;
     }
-    const deck = faction === 'PLAYER' ? this.deckUnitIds : ['A01', 'A02', 'B01', 'C02', 'C03', 'D01', 'D02'];
+    const deck =
+      faction === 'PLAYER'
+        ? this.deckUnitIds
+        : this.activeScenario === 'PVP_ONLINE'
+          ? this.enemyDeckUnitIds
+          : ['A01', 'A02', 'B01', 'C02', 'C03', 'D01', 'D02'];
     return generateDraftOptions({
       round: this.round,
       mode: this.mode,
@@ -2756,6 +3042,19 @@ export class BattleEngine {
     } else if (faction === 'PLAYER') {
       spawnX = clampInt(this.rng.nextInt(1500, 7500), DEPLOY_ZONE_MIN_X, DEPLOY_ZONE_MAX_X);
       spawnY = clampInt(this.rng.nextInt(8600, 9600), DEPLOY_ZONE_MIN_Y, DEPLOY_ZONE_MAX_Y);
+    } else if (
+      this.activeScenario === 'PVP_ONLINE' &&
+      deployX !== undefined &&
+      deployY !== undefined &&
+      Number.isFinite(deployX) &&
+      Number.isFinite(deployY)
+    ) {
+      spawnX = clampInt(Math.round(deployX), DEPLOY_ZONE_MIN_X, DEPLOY_ZONE_MAX_X);
+      spawnY = clampInt(
+        Math.round(deployY),
+        MIRROR_SUM_Y - DEPLOY_ZONE_MAX_Y,
+        MIRROR_SUM_Y - DEPLOY_ZONE_MIN_Y,
+      );
     } else {
       const jitterX = this.rng.nextInt(-2200, 2200);
       spawnX = clampInt(spawnBase.x + jitterX, 600, LOGICAL_WIDTH - 600);
@@ -2866,6 +3165,12 @@ export class BattleEngine {
     this.playerOverheatStacks = 0;
     this.playerOverheatExpiresTick = 0;
     this.energyLockTicks = 0;
+    this.enemyOverheatStacks = 0;
+    this.enemyOverheatExpiresTick = 0;
+    this.enemyEnergyLockTicks = 0;
+    this.enemyRedactionUsesRemaining = 1;
+    this.enemyOverdraftUsesRemaining = 1;
+    this.enemyRedactionActiveUntilTick = 0;
     this.lastCounterRefundTick = -999;
     this.hitStopVisualUntilTick = 0;
     this.redactionSlashUntilTick = 0;
