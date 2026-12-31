@@ -13,7 +13,7 @@ import { BOSS_CONFIG_MAP } from '@/data';
 
 export interface TyrantHooks {
   readonly grantPlayerEnergy: (amount: number) => void;
-  readonly isInEnemyAntiGimmickField: (entity: UnitRuntimeState) => boolean;
+  readonly isInFriendlyAntiGimmickField: (entity: UnitRuntimeState) => boolean;
 }
 
 const PHASE_MAX_HPS: readonly [number, number] = [3200, 3600];
@@ -125,7 +125,7 @@ export function createBossTyrantContract(hooks: TyrantHooks): BossContract {
     for (const unit of ctx.getAliveEntities('PLAYER')) {
       if (unit.tier === 'BOSS' || unit.tier === 'STRUCTURE' || unit.tier === 'AVATAR') continue;
       if (unit.possessedCount > 0) continue;
-      if (hooks.isInEnemyAntiGimmickField(unit)) continue;
+      if (hooks.isInFriendlyAntiGimmickField(unit)) continue;
       if (!best || unit.pos.y < best.pos.y || (unit.pos.y === best.pos.y && unit.entityId < best.entityId)) {
         best = unit;
       }

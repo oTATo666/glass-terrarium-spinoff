@@ -17,9 +17,14 @@ function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 2800): Promise<vo
   }
   return new Promise((resolve) => {
     let settled = false;
+    let timerId: number | null = null;
     const finish = (): void => {
       if (settled) return;
       settled = true;
+      if (timerId !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
       pc.removeEventListener('icegatheringstatechange', onChange);
       resolve();
     };
@@ -28,7 +33,7 @@ function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 2800): Promise<vo
     };
     pc.addEventListener('icegatheringstatechange', onChange);
     if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-      window.setTimeout(finish, timeoutMs);
+      timerId = window.setTimeout(finish, timeoutMs);
     } else {
       finish();
     }
@@ -59,6 +64,13 @@ export class WebRtcManualTransport implements IMultiplayerTransport {
       this.pc.onconnectionstatechange = () => {
         if (!this.pc || this.closed) return;
         if (this.pc.connectionState === 'failed' || this.pc.connectionState === 'closed') {
+          this.closed = true;
+          try {
+            this.channel?.close();
+            this.pc?.close();
+          } catch {
+            // 忽略关闭异常
+          }
           this.closeHandler?.('P2P 直连已中断');
         }
       };
@@ -136,6 +148,9 @@ export class WebRtcManualTransport implements IMultiplayerTransport {
     const payload = decodeSignalToken<SdpSignalPayload>(answerToken);
     if (!payload || payload.kind !== 'answer' || typeof payload.sdp !== 'string') {
       throw new Error('无效的 P2P 回执口令');
+    }
+    if (this.inviteCode && payload.code && payload.code.toUpperCase() !== this.inviteCode.toUpperCase()) {
+      throw new Error('回执口令与当前房间邀请码不匹配');
     }
     await this.pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp });
   }

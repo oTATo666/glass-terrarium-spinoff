@@ -51,8 +51,14 @@ export function notifyShatteredChimes(ctx: RuleContext): number {
       .slice()
       .sort((a, b) => a.entityId - b.entityId);
     const enemyUnits = ctx
-      .getAliveEntities('ENEMY')
-      .filter((e) => e.tier !== 'BOSS' && e.tier !== 'STRUCTURE' && e.tier !== 'AVATAR')
+      .getAliveEntities()
+      .filter(
+        (e) =>
+          (e.faction === 'ENEMY' || e.faction === 'BOSS') &&
+          e.tier !== 'BOSS' &&
+          e.tier !== 'STRUCTURE' &&
+          e.tier !== 'AVATAR',
+      )
       .slice()
       .sort((a, b) => a.entityId - b.entityId);
 

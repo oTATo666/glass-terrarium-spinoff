@@ -399,10 +399,15 @@ export function createBossParadoxBoxController(hooks: ParadoxBoxHooks): ParadoxB
         }
       }
 
-      // 房间规则 30-tick 轮换预警与定时轮换
+      // 房间规则 30-tick 轮换预警与定时轮换（眩晕期间暂缓）
       const nextShuffle = state.nextRoomShuffleTick ?? ctx.tick + ROOM_SHUFFLE_INTERVAL_TICKS;
       const remain = nextShuffle - ctx.tick;
-      if (remain <= REDLINE_WARNING_TICKS && remain > 0 && warningEmittedForTick !== nextShuffle) {
+      if (
+        !ctx.hasStatus(bossEntity, 'STUNNED') &&
+        remain <= REDLINE_WARNING_TICKS &&
+        remain > 0 &&
+        warningEmittedForTick !== nextShuffle
+      ) {
         warningEmittedForTick = nextShuffle;
         state.pendingRedlineTick = nextShuffle;
         state.pendingRedlineReason = '悖论子房间规则即将轮换！';

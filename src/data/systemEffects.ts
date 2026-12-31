@@ -180,6 +180,7 @@ const S05_OVERDRAFT: SystemBehavior = {
           : `深蓝透支加点：己方牌池为空，本轮无可加点兵种${weakenSuffix(eff)}`,
       drawbackText: drawbackOf('S05'),
       boostedUnitId: target,
+      boostedPowerMultiplierBps: effectiveMultiplierBps,
       sleepNextRoundUnitId: target,
     };
   },

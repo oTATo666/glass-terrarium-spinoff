@@ -483,6 +483,7 @@ export function createBossAbsoluteNumController(hooks: AbsoluteNumHooks): Absolu
           bossEntity.pos.y = ENGAGED_Y;
           ctx.removeStatus(bossEntity.entityId, 'INVINCIBLE');
           state.numericCrushActive = true;
+          state.coordinateProgressBps = 0;
           pylonsRevealed = false;
           state.powerPylons = [];
           punchWarningSent = false;

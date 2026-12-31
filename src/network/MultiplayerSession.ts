@@ -71,6 +71,7 @@ export class MultiplayerSession {
   private p2pAnswerToken = '';
 
   // 帧同步运行态
+  private activeMatchId = 0;
   private currentTurn = 0;
   private sentUpToTurn = -1;
   private pendingLocalCommands: PlayerCommand[] = [];
@@ -184,6 +185,12 @@ export class MultiplayerSession {
 
   /** 受邀方：凭邀请码加入房间 */
   joinRoom(options: RoomActionOptions): InviteRoomSnapshot {
+    if (options.mode === 'WEBRTC_P2P') {
+      this.state = 'ERROR';
+      this.errorMessage = 'P2P 模式请粘贴房主的邀请口令后点击「解析口令并生成回执」';
+      this.emit();
+      return this.getSnapshot();
+    }
     const code = normalizeInviteCode(options.inviteCode ?? '');
     if (code.length < 4) {
       this.state = 'ERROR';
@@ -262,7 +269,8 @@ export class MultiplayerSession {
       await this.transport.acceptAnswerToken(answerToken);
       this.errorMessage = null;
     } catch (err) {
-      this.state = 'ERROR';
+      // 保留当前 WAITING_GUEST 房间态与 P2P 传输对象，允许房主重新粘贴回执口令
+      this.state = 'WAITING_GUEST';
       this.errorMessage = err instanceof Error ? err.message : '无效的 P2P 回执口令';
     }
     this.emit();
@@ -346,16 +354,25 @@ export class MultiplayerSession {
     }
   }
 
+  sendHeartbeat(): void {
+    if (!this.transport || !this.peerConnected) return;
+    if (this.state === 'CONNECTED' || this.state === 'IN_MATCH') {
+      this.transport.send({ type: 'PING' });
+    }
+  }
+
   /** 房主：开启同步 1v1 对局 */
   startMatch(explicitSeed?: number): boolean {
     if (this.role !== 'HOST' || !this.peerConnected || !this.transport) return false;
     const seed = explicitSeed !== undefined ? explicitSeed >>> 0 : generateMatchSeed();
+    const matchId = this.activeMatchId + 1;
     const hostDeck = this.localDeckUnitIds.slice();
     const guestDeck = this.peerDeckUnitIds.slice();
 
-    this.beginLocalMatch(seed, hostDeck, guestDeck, false);
+    this.beginLocalMatch(matchId, seed, hostDeck, guestDeck, false);
     this.transport.send({
       type: 'START_MATCH',
+      matchId,
       seed,
       hostDeckUnitIds: hostDeck,
       guestDeckUnitIds: guestDeck,
@@ -495,6 +512,7 @@ export class MultiplayerSession {
     this.sentUpToTurn = turn;
     this.transport.send({
       type: 'LOCKSTEP_FRAME',
+      matchId: this.activeMatchId,
       turn,
       faction: this.getLocalFaction(),
       commands: cmds,
@@ -503,12 +521,14 @@ export class MultiplayerSession {
   }
 
   private beginLocalMatch(
+    matchId: number,
     seed: number,
     hostDeckUnitIds: readonly UnitId[],
     guestDeckUnitIds: readonly UnitId[],
     flushTurn0 = true,
   ): void {
     this.resetLockstepBuffers();
+    this.activeMatchId = matchId;
     this.state = 'IN_MATCH';
     this.errorMessage = null;
     this.callbacks.onMatchStart?.({ seed, hostDeckUnitIds, guestDeckUnitIds });
@@ -595,11 +615,15 @@ export class MultiplayerSession {
         this.state = 'ERROR';
         this.errorMessage = msg.message;
         this.peerConnected = false;
+        const old = this.transport;
+        this.transport = null;
+        old?.close();
         this.emit();
         break;
       }
 
       case 'READY_UPDATE': {
+        if (!this.peerConnected || msg.role === this.role) return;
         this.peerReady = msg.ready;
         this.peerNickname = msg.nickname || this.peerNickname;
         this.peerDeckUnitIds = msg.deckUnitIds.slice();
@@ -609,15 +633,28 @@ export class MultiplayerSession {
 
       case 'START_MATCH': {
         if (this.role !== 'GUEST') return;
-        this.beginLocalMatch(msg.seed, msg.hostDeckUnitIds, msg.guestDeckUnitIds);
+        this.beginLocalMatch(msg.matchId, msg.seed, msg.hostDeckUnitIds, msg.guestDeckUnitIds);
         break;
       }
 
       case 'LOCKSTEP_FRAME': {
+        if (this.state !== 'IN_MATCH') return;
+        if (msg.matchId !== this.activeMatchId) return;
+        if (msg.faction === this.getLocalFaction()) return;
+        if (msg.turn < this.currentTurn) return;
         this.remoteFrames.set(msg.turn, {
           commands: msg.commands,
           stateHash: msg.stateHash,
         });
+        break;
+      }
+
+      case 'PING': {
+        this.transport?.send({ type: 'PONG' });
+        break;
+      }
+
+      case 'PONG': {
         break;
       }
 

@@ -175,4 +175,14 @@ describe('RevolverRoulette（恶魔左轮 · 琉璃俄罗斯轮盘）', () => {
     expect(reloaded.peekUsesRemaining).toBe(1);
     expect(reloaded.sawUsesRemaining).toBe(1);
   });
+
+  it('回归：PREP 阶段忽略轮盘与桌边道具，防止开战瞬间状态被清空且泄露副作用', () => {
+    const engine = new BattleEngine({ seed: 20261226, scenario: 'SIEGE_NIGHTMARE' });
+    expect(engine.getPhase()).toBe('PREP');
+    engine.dispatchCommand({ type: 'ROULETTE_ACTION', action: 'PEEK', tick: engine.tick });
+    engine.dispatchCommand({ type: 'USE_DESK_TOOL', toolId: 'OVERDRAFT', tick: engine.tick });
+    const snap = engine.getRenderSnapshot();
+    expect(snap.hud.roulette?.peekUsesRemaining).toBe(1);
+    expect(snap.hud.deskTools?.find((t) => t.toolId === 'OVERDRAFT')?.usesRemaining).toBe(1);
+  });
 });

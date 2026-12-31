@@ -33,6 +33,9 @@ export function resolveRelayWebSocketUrl(
   if (trimmed.startsWith('http://')) {
     return `ws://${trimmed.slice('http://'.length)}/api/room/${safeCode}?role=${role}`;
   }
+  if (trimmed.length > 0 && !trimmed.startsWith('/')) {
+    return `wss://${trimmed}/api/room/${safeCode}?role=${role}`;
+  }
   if (typeof window !== 'undefined' && window.location) {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${window.location.host}/api/room/${safeCode}?role=${role}`;
@@ -50,6 +53,7 @@ export class WebSocketRelayTransport implements IMultiplayerTransport {
   private openHandler: (() => void) | null = null;
   private closeHandler: ((reason: string) => void) | null = null;
   private closed = false;
+  private hadError = false;
 
   constructor(relayUrl: string, inviteCode: string, role: InviteRoomRole) {
     if (typeof WebSocket === 'undefined') {
@@ -69,10 +73,21 @@ export class WebSocketRelayTransport implements IMultiplayerTransport {
     this.socket.addEventListener('close', (event) => {
       if (this.closed) return;
       this.closed = true;
-      this.closeHandler?.(event.reason || '中继连接已断开');
+      this.closeHandler?.(
+        this.hadError
+          ? '无法连接联机中继服务器（可切换同机双开或无服务器 P2P）'
+          : event.reason || '中继连接已断开',
+      );
     });
     this.socket.addEventListener('error', () => {
       if (this.closed) return;
+      this.hadError = true;
+      try {
+        this.socket?.close();
+      } catch {
+        // 忽略关闭异常
+      }
+      this.closed = true;
       this.closeHandler?.('无法连接联机中继服务器（可切换同机双开或无服务器 P2P）');
     });
   }

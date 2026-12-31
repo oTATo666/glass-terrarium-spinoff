@@ -145,6 +145,7 @@ export class WebCanvasRenderer implements IRendererBridge {
   private openMetaHandler: ((target: PortraitMetaTarget) => void) | null = null;
   private lastProcessedCueId = 0;
   private lastVfxCueId = 0;
+  private lastRoundSeen = 1;
   private comboCounter = 0;
   private lastComboTick = -999;
   private prevFakeAdActive = false;
@@ -229,7 +230,7 @@ export class WebCanvasRenderer implements IRendererBridge {
   setDragPreview(preview: DragDropPreview | null): void {
     this.dragPreview = preview;
     if (this.latestSnapshot) {
-      this.drawBattlefield(this.latestSnapshot);
+      this.drawBattlefield(this.latestSnapshot, this.latestSnapshot.tick + this.visualTickOffset);
     }
   }
 
@@ -302,6 +303,7 @@ export class WebCanvasRenderer implements IRendererBridge {
     this.visualTickOffset = Math.min(1.2, this.visualTickOffset + clampedMs / 50);
     const smoothTick = this.latestSnapshot.tick + this.visualTickOffset;
     this.drawBattlefield(this.latestSnapshot, smoothTick);
+    this.hud?.renderVisualFrame(clampedMs);
   }
 
   unmount(): void {
@@ -322,6 +324,9 @@ export class WebCanvasRenderer implements IRendererBridge {
     if (tick === 0) {
       this.lastProcessedCueId = 0;
       this.comboCounter = 0;
+      this.lastComboTick = -999;
+      this.prevFakeAdActive = false;
+      this.prevBossCutinText = null;
     }
 
     const fakeAdNow = snapshot.hud.activeScams.some((scam) => scam.type === 'FAKE_AD_POPUP');
@@ -373,9 +378,14 @@ export class WebCanvasRenderer implements IRendererBridge {
     const tick = snapshot.tick;
     if (tick === 0) {
       this.lastVfxCueId = 0;
+      this.lastRoundSeen = snapshot.hud.round;
       this.prevEntityMap.clear();
       this.vfxPool.reset(20261226);
       return;
+    }
+    if (snapshot.hud.round !== this.lastRoundSeen) {
+      this.lastRoundSeen = snapshot.hud.round;
+      this.prevEntityMap.clear();
     }
 
     const currentIds = new Set<number>();

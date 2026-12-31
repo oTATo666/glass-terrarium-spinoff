@@ -24,7 +24,11 @@ export function createPossessSlimeBehavior(guard: PossessionGuard): UnitBehavior
       if (self.lifecycle === 'ERASED') return;
       if (!killer) return;
       if (killer.lifecycle !== 'ALIVE') return;
-      if (killer.faction === self.faction) return;
+      const sameSide =
+        killer.faction === self.faction ||
+        (killer.faction === 'ENEMY' && self.faction === 'BOSS') ||
+        (killer.faction === 'BOSS' && self.faction === 'ENEMY');
+      if (sameSide) return;
       if (killer.unitId === 'C04') return;
       if (killer.tier === 'BOSS' || killer.tier === 'STRUCTURE' || killer.tier === 'AVATAR') {
         return;

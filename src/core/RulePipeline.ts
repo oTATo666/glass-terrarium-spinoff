@@ -52,7 +52,7 @@ export class RulePipeline {
 
   registerHook(hook: RuleHook): void {
     this.hooks.push(hook);
-    this.hooks.sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+    this.hooks.sort((a, b) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   /**

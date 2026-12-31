@@ -182,6 +182,9 @@ export class RevolverRoulette {
   }
 
   manualReload(currentTick: number): boolean {
+    if (currentTick < this.cooldownUntilTick) {
+      return false;
+    }
     if (this.currentIndex < 3 && this.currentIndex < ROULETTE_CHAMBER_COUNT) {
       return false;
     }

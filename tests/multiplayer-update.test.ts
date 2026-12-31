@@ -272,4 +272,80 @@ describe('MultiplayerSession（邀请制 1v1 确定性帧同步）', () => {
       expect(tHost3.lastSent.reason).toBe('ROOM_FULL');
     }
   });
+
+  it('回归：房主先跑过单机后开联机，双方 entityId 与哈希依然完全一致；受邀方轮盘独立对称', () => {
+    const [tHost, tGuest] = MemoryTransport.createPair();
+    const hostEngine = new BattleEngine({ seed: 1001, scenario: 'SIEGE_NIGHTMARE' });
+    // 房主在进联机前先在单机围城里跑 20 ticks 并拍卡
+    hostEngine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: hostEngine.tick });
+    const soloCard = hostEngine.getRenderSnapshot().hud.draftCards[0];
+    hostEngine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: soloCard.cardId, tick: hostEngine.tick });
+    for (let i = 0; i < 20; i += 1) hostEngine.stepTick();
+
+    const guestEngine = new BattleEngine({ seed: 9999, scenario: 'SIEGE_NIGHTMARE' });
+    const hostSession = new MultiplayerSession({ onMatchStart: (cfg) => hostEngine.startOnlineMatch(cfg) });
+    const guestSession = new MultiplayerSession({ onMatchStart: (cfg) => guestEngine.startOnlineMatch(cfg) });
+
+    hostSession.attachTransport(tHost, 'HOST', 'M2N3P4', { deckUnitIds: ['A01', 'A02', 'B01', 'C02', 'D01'] });
+    guestSession.attachTransport(tGuest, 'GUEST', 'M2N3P4', { deckUnitIds: ['A05', 'B04', 'C03', 'C04', 'D02'] });
+    tHost.open();
+    tGuest.open();
+    hostSession.startMatch(20261231);
+
+    // 房主偷看自己的轮盘，受邀方的轮盘不能泄露房主偷看结果（turn 0 为空帧，turn 1 执行指令）
+    hostSession.queueLocalCommand({ type: 'ROULETTE_ACTION', action: 'PEEK', tick: hostEngine.tick });
+    hostSession.advanceStep(hostEngine);
+    guestSession.advanceStep(guestEngine);
+    hostSession.advanceStep(hostEngine);
+    guestSession.advanceStep(guestEngine);
+    expect(hostEngine.getRenderSnapshot('PLAYER').hud.roulette?.chambers[0]).not.toBe('UNKNOWN');
+    expect(hostEngine.getRenderSnapshot('ENEMY').hud.roulette?.chambers[0]).toBe('UNKNOWN');
+
+    // 受邀方独立执行自己的轮盘偷看，双方状态哈希依然完全一致（经 1 回合流水线生效）
+    guestSession.queueLocalCommand({ type: 'ROULETTE_ACTION', action: 'PEEK', tick: guestEngine.tick });
+    // 同时尝试发送破坏性 SWITCH_SCENARIO，必须被联机引擎拦截
+    hostSession.queueLocalCommand({ type: 'SWITCH_SCENARIO', scenario: 'SIEGE_NIGHTMARE', tick: hostEngine.tick });
+    hostSession.advanceStep(hostEngine);
+    guestSession.advanceStep(guestEngine);
+    hostSession.advanceStep(hostEngine);
+    guestSession.advanceStep(guestEngine);
+
+    expect(hostEngine.getScenario()).toBe('PVP_ONLINE');
+    expect(guestEngine.getScenario()).toBe('PVP_ONLINE');
+    expect(hostEngine.getRenderSnapshot('ENEMY').hud.roulette?.chambers[0]).not.toBe('UNKNOWN');
+    expect(hostEngine.computeStateHash()).toBe(guestEngine.computeStateHash());
+  });
+
+  it('回归：P2P 模式直接 joinRoom 返回 ERROR 而不卡死；陈旧 matchId 的旧帧被忽略', () => {
+    const p2pGuest = new MultiplayerSession();
+    const res = p2pGuest.joinRoom({
+      mode: 'WEBRTC_P2P',
+      nickname: '测试访客',
+      deckUnitIds: ['A01', 'A02', 'B01', 'C02'],
+      inviteCode: 'ABCD23',
+    });
+    expect(res.state).toBe('ERROR');
+
+    const [tHost, tGuest] = MemoryTransport.createPair();
+    const host = new MultiplayerSession();
+    const guest = new MultiplayerSession();
+    host.attachTransport(tHost, 'HOST', 'Q2W3E4');
+    guest.attachTransport(tGuest, 'GUEST', 'Q2W3E4');
+    tHost.open();
+    tGuest.open();
+    host.startMatch(555);
+    const engine = new BattleEngine({ seed: 555, scenario: 'PVP_ONLINE' });
+
+    // 伪造一个旧 matchId = 999 的帧，必须被忽略（无法推进 turn 0）
+    tGuest.send({
+      type: 'LOCKSTEP_FRAME',
+      matchId: 999,
+      turn: 0,
+      faction: 'ENEMY',
+      commands: [],
+      stateHash: null,
+    });
+    expect(host.advanceStep(engine)).toBe(true); // turn 0 来自 startMatch 自发
+    expect(host.advanceStep(engine)).toBe(false); // turn 1 没有合法新帧，旧帧被过滤
+  });
 });

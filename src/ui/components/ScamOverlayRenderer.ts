@@ -78,7 +78,7 @@ export class ScamOverlayRenderer {
     this.options = options;
     this.element = createEl(
       'div',
-      `position:absolute;inset:0;pointer-events:none;font-family:${PIXEL_FONT_FAMILY};color:${C.text};z-index:20;`,
+      `position:absolute;inset:0;pointer-events:none;font-family:${PIXEL_FONT_FAMILY};color:${C.text};`,
     );
     this.element.className = 'scam-overlay';
   }

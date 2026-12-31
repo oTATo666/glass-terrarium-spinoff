@@ -250,9 +250,12 @@ export class TemporalBuffer {
           factionRestoredCount += 1;
         }
 
-        // 只读区禁回溯增血
+        // 只读区禁回溯增血，且严禁将存活单位扣成 0 HP 僵尸
         if (isReadOnlyBlocked(entity, ctx)) {
-          entity.hp = Math.min(entity.hp, Math.max(0, snap.hp));
+          entity.hp =
+            entity.lifecycle === 'ALIVE'
+              ? Math.max(1, Math.min(entity.hp, snap.hp))
+              : Math.min(entity.hp, Math.max(0, snap.hp));
         } else if (entity.lifecycle !== 'DEAD') {
           entity.hp = Math.max(1, Math.min(entity.maxHp, snap.hp));
         }

@@ -40,9 +40,13 @@ function spawnGuardFieldAndPurge(
   let shattered = 0;
   let stripped = 0;
 
-  for (const enemy of ctx.getAliveEntities()) {
+  for (const enemy of ctx.getAllEntities()) {
     if (enemy.entityId === self.entityId) continue;
-    if (enemy.faction === self.faction) continue;
+    const sameSide =
+      enemy.faction === self.faction ||
+      (enemy.faction === 'ENEMY' && self.faction === 'BOSS') ||
+      (enemy.faction === 'BOSS' && self.faction === 'ENEMY');
+    if (sameSide) continue;
     if (enemy.layer !== 'BATTLEFIELD') continue;
     if (enemy.tier === 'BOSS' || enemy.tier === 'STRUCTURE') continue;
     if (enemy.lifecycle !== 'ALIVE' && enemy.lifecycle !== 'REVIVING') continue;

@@ -458,10 +458,11 @@ export function createBossHiveContract(hooks: HiveHooks): BossContract {
       state.phaseHp = bossEntity.hp;
       state.hp = bossEntity.hp;
 
-      // P1 / P3 周期给存活玩家单位贴灵魂锚点
+      // P1 / P3 周期给存活玩家单位贴灵魂锚点（眩晕期间暂缓）
       const anchorInterval =
         state.currentPhaseIndex === 3 ? P3_ANCHOR_INTERVAL_TICKS : ANCHOR_INTERVAL_TICKS;
       if (
+        !ctx.hasStatus(bossEntity, 'STUNNED') &&
         (state.currentPhaseIndex === 1 || state.currentPhaseIndex === 3) &&
         ctx.tick > 0 &&
         ctx.tick % anchorInterval === 0

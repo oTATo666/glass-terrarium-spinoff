@@ -77,6 +77,7 @@ export class InviteLobbyPanel {
   private readonly relayInput: HTMLInputElement;
 
   private readonly idleBoxEl: HTMLDivElement;
+  private readonly codeRowEl: HTMLDivElement;
   private readonly inviteInput: HTMLInputElement;
   private readonly p2pGuestInputWrap: HTMLDivElement;
   private readonly p2pOfferJoinInput: HTMLTextAreaElement;
@@ -196,6 +197,7 @@ export class InviteLobbyPanel {
     );
     joinCard.append(createEl('div', `font-size:10px;font-weight:700;color:${C.cyan};`, '凭邀请加入好友房间'));
     const codeRow = createEl('div', 'display:flex;gap:6px;');
+    this.codeRowEl = codeRow;
     this.inviteInput = createEl(
       'input',
       `flex:1;min-width:0;padding:6px 8px;background:${C.bgDeep};border:1.5px solid ${C.cyan};color:${C.gold};font-family:inherit;font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase;text-align:center;`,
@@ -268,11 +270,20 @@ export class InviteLobbyPanel {
     this.copyLinkBtn.addEventListener('click', () => {
       const url = this.latestSnap?.inviteUrl ?? '';
       if (!url) return;
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        void navigator.clipboard.writeText(url).catch(() => {});
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        void navigator.clipboard.writeText(url).then(
+          () => {
+            this.copiedFlash = true;
+            setText(this.copyLinkBtn, '✔ 已复制邀请链接！');
+          },
+          () => {
+            this.copiedFlash = false;
+            setText(this.copyLinkBtn, '⚠ 复制失败，请手动复制');
+          },
+        );
+      } else {
+        setText(this.copyLinkBtn, '⚠ 当前环境不支持自动复制');
       }
-      this.copiedFlash = true;
-      setText(this.copyLinkBtn, '✔ 已复制邀请链接！');
     });
     codeCard.append(this.codeDisplayEl, this.copyLinkBtn);
 
@@ -396,6 +407,10 @@ export class InviteLobbyPanel {
   }
 
   render(snap: InviteRoomSnapshot): void {
+    const prevCode = this.latestSnap?.inviteCode ?? '';
+    if (snap.inviteCode !== prevCode) {
+      this.copiedFlash = false;
+    }
     this.latestSnap = snap;
     this.element.style.display = 'flex';
 
@@ -465,6 +480,7 @@ export class InviteLobbyPanel {
   }
 
   hide(): void {
+    this.copiedFlash = false;
     this.element.style.display = 'none';
   }
 
@@ -479,6 +495,7 @@ export class InviteLobbyPanel {
       if (active) setText(this.modeHintEl, tab.hint);
     }
     this.relayWrapEl.style.display = this.selectedMode === 'WS_RELAY' ? 'flex' : 'none';
+    this.codeRowEl.style.display = this.selectedMode === 'WEBRTC_P2P' ? 'none' : 'flex';
     this.p2pGuestInputWrap.style.display = this.selectedMode === 'WEBRTC_P2P' ? 'flex' : 'none';
   }
 }

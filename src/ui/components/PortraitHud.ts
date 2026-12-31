@@ -349,6 +349,24 @@ export class PortraitHud {
   private readonly briefingStartBtn: HTMLButtonElement;
   private lastBriefingKey = '';
   private latestHud: HudViewModel | null = null;
+  private lastPhase: BattlePhase | null = null;
+  private readonly modeBarEl: HTMLDivElement;
+  private readonly handleOutsideClick = (event: PointerEvent): void => {
+    if (!this.ultimateMenuOpen && !this.archiveMenuOpen) return;
+    const target = event.target as Node | null;
+    if (!target) return;
+    if (
+      this.modeBarEl.contains(target) ||
+      this.ultimateMenuEl.contains(target) ||
+      this.archiveMenuEl.contains(target)
+    ) {
+      return;
+    }
+    this.ultimateMenuOpen = false;
+    this.archiveMenuOpen = false;
+    this.ultimateMenuEl.style.display = 'none';
+    this.archiveMenuEl.style.display = 'none';
+  };
 
   constructor(options: PortraitHudOptions) {
     this.onCommand = options.onCommand;
@@ -389,6 +407,7 @@ export class PortraitHud {
       'div',
       `position:absolute;left:8px;top:86px;display:flex;align-items:center;gap:3px;pointer-events:auto;z-index:7;white-space:nowrap;`,
     );
+    this.modeBarEl = modeBar;
     for (const item of MODE_BUTTONS) {
       const btn = createEl(
         'button',
@@ -783,6 +802,14 @@ export class PortraitHud {
     // 底部：10 格像素实时部署能量条
     this.energyBar = createEnergyBar();
     this.element.append(this.energyBar.root);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerdown', this.handleOutsideClick);
+    }
+  }
+
+  /** 60fps 视觉刷新入口（转发给旋转六膛弹巢面板） */
+  renderVisualFrame(dtMs: number): void {
+    this.roulettePanel.renderVisualFrame(dtMs);
   }
 
   /** 渲染一帧只读 HUD 视图模型 */
@@ -797,10 +824,22 @@ export class PortraitHud {
     setText(this.phaseEl, `第 ${hud.round} 回合 · ${PHASE_LABELS[hud.phase]}`);
     setText(this.countdownEl, `倒计时 ${hud.countdownDisplayedSec}s`);
 
-    // 同步顶部主模式按钮高亮态
+    // 同步顶部主模式按钮高亮态（联机 PVP_ONLINE 下锁定模式与加速按钮，防误切回单机）
     const activeMode = hud.activeScenarioId ?? 'SIEGE_NIGHTMARE';
+    const isOnline = activeMode === 'PVP_ONLINE';
+    if (this.lastPhase !== null && this.lastPhase !== hud.phase) {
+      this.ultimateMenuOpen = false;
+      this.archiveMenuOpen = false;
+      this.ultimateMenuEl.style.display = 'none';
+      this.archiveMenuEl.style.display = 'none';
+    }
+    this.lastPhase = hud.phase;
+
     for (const [id, btn] of this.modeButtons) {
       const selected = id === activeMode;
+      btn.disabled = isOnline;
+      btn.style.opacity = isOnline ? '0.42' : '1';
+      btn.style.cursor = isOnline ? 'not-allowed' : 'pointer';
       btn.style.borderColor = selected
         ? id === 'SIEGE_NIGHTMARE'
           ? C.crimson
@@ -816,8 +855,14 @@ export class PortraitHud {
     const isUltimateSelected =
       SURFACE_BOSS_BUTTONS.some((u) => u.id === activeMode) ||
       ULTIMATE_BOSS_BUTTONS.some((u) => u.id === activeMode);
+    this.ultimateToggleBtn.disabled = isOnline;
+    this.ultimateToggleBtn.style.opacity = isOnline ? '0.42' : '1';
+    this.ultimateToggleBtn.style.cursor = isOnline ? 'not-allowed' : 'pointer';
     this.ultimateToggleBtn.style.borderColor = isUltimateSelected ? C.crimson : C.goldDim;
     this.ultimateToggleBtn.style.background = isUltimateSelected ? '#451234' : '#211238';
+    this.speedBtn.disabled = isOnline;
+    this.speedBtn.style.opacity = isOnline ? '0.42' : '1';
+    this.speedBtn.style.cursor = isOnline ? 'not-allowed' : 'pointer';
     for (const [id, btn] of this.ultimateButtons) {
       btn.style.borderColor = id === activeMode ? C.gold : C.purple;
       btn.style.color = id === activeMode ? C.gold : C.text;
@@ -1017,6 +1062,9 @@ export class PortraitHud {
   }
 
   destroy(): void {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('pointerdown', this.handleOutsideClick);
+    }
     this.element.remove();
   }
 

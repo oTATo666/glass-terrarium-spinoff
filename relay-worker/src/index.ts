@@ -6,11 +6,12 @@ interface Env {
 }
 
 const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,8}$/;
+const MAX_MESSAGE_BYTES = 32768;
 
 /**
- * 邀请制 1v1 联机中继 Durable Object（一房一实例，严格 2 人座位上限）
+ * 邀请制 1v1 联机中继 Durable Object（一房一实例，严格 1 房主 + 1 访客座位）
  * - 采用 Hibernatable WebSocket API 降低空闲计费；
- * - 第 3 个试图加入的连接会被立即以 ROOM_FULL 拒绝。
+ * - 拒绝重复角色占位与第 3 个连接（ROOM_FULL），并自动清理异常/僵尸连接。
  */
 export class InviteRoomDO extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -18,15 +19,16 @@ export class InviteRoomDO extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    if (request.headers.get('Upgrade') !== 'websocket') {
+    if ((request.headers.get('Upgrade') ?? '').toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
     }
 
     const url = new URL(request.url);
     const role = url.searchParams.get('role') === 'HOST' ? 'HOST' : 'GUEST';
     const existing = this.ctx.getWebSockets();
+    const roleTaken = existing.some((sock) => this.ctx.getTags(sock).includes(role));
 
-    if (existing.length >= 2) {
+    if (existing.length >= 2 || roleTaken) {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       server.accept();
@@ -34,7 +36,9 @@ export class InviteRoomDO extends DurableObject<Env> {
         JSON.stringify({
           type: 'REJECT',
           reason: 'ROOM_FULL',
-          message: '房间已满（仅限 1v1 两人受邀对战）。',
+          message: roleTaken
+            ? `该身份 (${role === 'HOST' ? '房主' : '受邀方'}) 已被占用。`
+            : '房间已满（仅限 1v1 两人受邀对战）。',
         }),
       );
       server.close(1008, 'room_full');
@@ -49,21 +53,46 @@ export class InviteRoomDO extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== 'string') return;
+    if (message.length > MAX_MESSAGE_BYTES) return;
+    try {
+      const parsed: unknown = JSON.parse(message);
+      if (typeof parsed !== 'object' || parsed === null || !('type' in parsed)) return;
+    } catch {
+      return;
+    }
+
     const peers = this.ctx.getWebSockets();
     for (const peer of peers) {
       if (peer === ws) continue;
       try {
         peer.send(message);
       } catch {
-        // 忽略已断开的对端
+        try {
+          peer.close(1011, 'send_failed');
+        } catch {
+          // 忽略僵尸连接关闭异常
+        }
       }
     }
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
+    this.notifyPeerLeave(ws, '对方已断开中继连接');
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.notifyPeerLeave(ws, '对方中继连接异常中断');
+  }
+
+  private notifyPeerLeave(ws: WebSocket, reason: string): void {
     const peers = this.ctx.getWebSockets();
     const tags = this.ctx.getTags(ws);
     const role = tags[0] === 'HOST' ? 'HOST' : 'GUEST';
+    try {
+      ws.close(1000, 'closed');
+    } catch {
+      // 忽略已关闭连接
+    }
     for (const peer of peers) {
       if (peer === ws) continue;
       try {
@@ -71,7 +100,7 @@ export class InviteRoomDO extends DurableObject<Env> {
           JSON.stringify({
             type: 'LEAVE',
             role,
-            reason: '对方已断开中继连接',
+            reason,
           }),
         );
       } catch {

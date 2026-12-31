@@ -9,8 +9,12 @@ const STORAGE_PREFIX = 'glass_terrarium:';
  */
 export function createWebPlatformAdapter(): PlatformAdapter {
   const memoryFallback = new Map<string, string>();
+  const failedKeys = new Set<string>();
 
   const readRaw = (fullKey: string): string | null => {
+    if (failedKeys.has(fullKey)) {
+      return memoryFallback.get(fullKey) ?? null;
+    }
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         return window.localStorage.getItem(fullKey);
@@ -26,9 +30,13 @@ export function createWebPlatformAdapter(): PlatformAdapter {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(fullKey, serialized);
+        failedKeys.delete(fullKey);
+      } else {
+        failedKeys.add(fullKey);
       }
     } catch {
-      // 忽略配额或禁用存储异常
+      // 配额满或禁用存储时标记该键从内存回退读取，避免读到旧值
+      failedKeys.add(fullKey);
     }
   };
 

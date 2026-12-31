@@ -45,6 +45,11 @@ export class UIScamController {
     this.activeScams.length = 0;
   }
 
+  resetSequence(): void {
+    this.nextScamSeq = 1;
+    this.triggeredCountThisRound = 0;
+  }
+
   resetRoundCounter(): void {
     this.triggeredCountThisRound = 0;
   }

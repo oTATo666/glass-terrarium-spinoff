@@ -231,7 +231,7 @@ export class AnomalyCompendium {
   ): HTMLButtonElement {
     const card = createEl(
       'button',
-      `display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:7px;border:1.5px solid ${unlocked ? C.cyanDim : '#3d3a5a'};background:linear-gradient(180deg,${C.bgPanel} 0%,${C.bgDeep} 100%);color:${C.text};font-family:inherit;text-align:left;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};min-height:100%;`,
+      `display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:7px;border:1.5px solid ${unlocked ? C.cyanDim : '#3d3a5a'};background:linear-gradient(180deg,${C.bgPanel} 0%,${C.bgDeep} 100%);color:${C.text};font-family:inherit;text-align:left;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};height:auto;align-self:stretch;overflow:hidden;`,
     );
     card.type = 'button';
     card.className = 'compendium-entry';

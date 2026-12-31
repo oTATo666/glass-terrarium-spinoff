@@ -471,7 +471,8 @@ export class BattleEngine {
   private readonly paradoxBoxController: ParadoxBoxController;
   private readonly absoluteNumController: AbsoluteNumController;
 
-  private readonly roulette = new RevolverRoulette(20261226);
+  private readonly roulette: RevolverRoulette;
+  private readonly enemyRoulette: RevolverRoulette;
   private initialSeed = 20261226;
   private vignetteFlashUntilTick = 0;
   private vignetteFlashColor: 'CRIMSON' | 'GOLD' | 'CYAN' | null = null;
@@ -527,6 +528,7 @@ export class BattleEngine {
   private enemyOwnedSystemIds: SystemId[] = [];
   private readonly systemStates = new Map<SystemId, SystemRuntimeState>();
   private playerBoostedUnitIdThisRound: UnitId | null = null;
+  private playerBoostedPowerMultiplierBps = 20000;
   private sleptUnitIdsThisRound = new Set<UnitId>();
   private pendingSleepUnitIdsNextRound = new Set<UnitId>();
   private enemyNextRoundDamageBonusBps = 0;
@@ -595,6 +597,8 @@ export class BattleEngine {
   constructor(options: BattleEngineOptions = {}) {
     this.initialSeed = options.seed ?? 20261226;
     this.rng = createSeededRng(this.initialSeed);
+    this.roulette = new RevolverRoulette(this.initialSeed);
+    this.enemyRoulette = new RevolverRoulette((this.initialSeed ^ 0x3c6ef372) >>> 0);
     this.mode = options.mode ?? 'PVP_DUEL';
     this.activeScenario = options.scenario ?? 'SIEGE_NIGHTMARE';
     this.platform = options.platform ?? null;
@@ -884,7 +888,7 @@ export class BattleEngine {
       grantPlayerEnergy: (amount) => {
         this.grantPlayerEnergy(amount);
       },
-      isInEnemyAntiGimmickField: (entity) => this.isInEnemyAntiGimmickField(entity),
+      isInFriendlyAntiGimmickField: (entity) => this.isInFriendlyAntiGimmickField(entity),
     });
 
     const loom = createBossLoomContract({
@@ -1063,9 +1067,23 @@ export class BattleEngine {
     mixInt(phaseCode);
     mixInt(this.playerBaseHp);
     mixInt(this.enemyBaseHp);
+    mixInt(this.playerHearts);
+    mixInt(this.enemyHearts);
     mixInt(this.playerDeployEnergy);
     mixInt(this.enemyDeployEnergy);
+    mixInt(this.playerOverheatStacks);
+    mixInt(this.enemyOverheatStacks);
+    mixInt(this.energyLockTicks);
+    mixInt(this.enemyEnergyLockTicks);
+    mixInt(this.draftCards.length);
+    mixInt(this.enemyHandCards.length);
     mixInt(this.rng.getState().callCount);
+    const pRoul = this.roulette.getViewModel(this.currentTick);
+    const eRoul = this.enemyRoulette.getViewModel(this.currentTick);
+    mixInt(pRoul.magazineIndex);
+    mixInt(pRoul.currentIndex);
+    mixInt(eRoul.magazineIndex);
+    mixInt(eRoul.currentIndex);
 
     const active = this.entities
       .filter(
@@ -1079,6 +1097,8 @@ export class BattleEngine {
     for (const entity of active) {
       mixInt(entity.entityId);
       mixInt(entity.hp);
+      mixInt(entity.shield);
+      mixInt(entity.stackCount);
       mixInt(entity.pos.x);
       mixInt(entity.pos.y);
       mixInt(entity.faction === 'PLAYER' ? 1 : entity.faction === 'ENEMY' ? 2 : 3);
@@ -1088,6 +1108,17 @@ export class BattleEngine {
 
   /** 按阵营分发指令（联机对称 1v1 专用；PLAYER 与既有单机入口完全一致） */
   dispatchFactionCommand(faction: PlayableFaction, cmd: PlayerCommand): void {
+    // 联机 PVP_ONLINE 下屏蔽单机专用/破坏对称性的指令
+    if (
+      this.activeScenario === 'PVP_ONLINE' &&
+      (cmd.type === 'SWITCH_SCENARIO' ||
+        cmd.type === 'TOGGLE_SPEED' ||
+        cmd.type === 'SELECT_SYSTEM' ||
+        cmd.type === 'HIJACK_SCAM')
+    ) {
+      return;
+    }
+
     if (faction === 'PLAYER') {
       this.dispatchCommand(cmd);
       return;
@@ -1128,7 +1159,7 @@ export class BattleEngine {
       }
 
       case 'USE_DESK_TOOL': {
-        if (this.phase !== 'COMBAT' && this.phase !== 'PREP') return;
+        if (this.phase !== 'COMBAT') return;
         if (cmd.toolId === 'REDACTION') {
           if (this.enemyRedactionUsesRemaining <= 0) return;
           this.enemyRedactionUsesRemaining -= 1;
@@ -1153,6 +1184,8 @@ export class BattleEngine {
           }
           this.enemyRedactionActiveUntilTick =
             this.currentTick + DESK_TOOL_REDACTION_DURATION_TICKS;
+          this.redactionSlashUntilTick = this.currentTick + 24;
+          this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
           this.ruleContext.emitVisualCue({
             type: 'REDACTION_SLASH',
             pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: 6000 },
@@ -1168,6 +1201,11 @@ export class BattleEngine {
           this.enemyEnergyLockTicks = DESK_TOOL_OVERDRAFT_LOCK_TICKS;
           this.enemyEnergyRegenAcc = 0;
         }
+        break;
+      }
+
+      case 'ROULETTE_ACTION': {
+        this.handleRouletteAction(cmd.action, 'ENEMY');
         break;
       }
 
@@ -1197,6 +1235,25 @@ export class BattleEngine {
     this.activeScenario = scenario;
     this.currentTick = 0;
     this.round = 1;
+    this.nextEntityId = 1;
+    this.nextZoneId = 1;
+    this.nextDamageEventId = 1;
+    this.nextCueId = 1;
+    this.nextAnchorId = 1;
+    this.nextCardReplaceSeq = 1;
+    this.sameTickReviveBlocked.clear();
+    this.playerReviveBlockedThisRound = false;
+    this.lastRoundMvpUnitId = null;
+    this.lastPickedCardUnitId = null;
+    this.actionRefreshCount = 0;
+    this.actionSpeedToggleCount = 0;
+    this.actionScamHijackCount = 0;
+    this.actionRedactionUseCount = 0;
+    this.openingUnitPickCounts.clear();
+    this.unitPickStats.clear();
+    this.unitDamageStats.clear();
+    this.recentDeathCauses = [];
+    this.playerBoostedPowerMultiplierBps = 20000;
     this.playerBaseHp = BASE_MAX_HP;
     this.enemyBaseHp = BASE_MAX_HP;
     this.playerHearts = MAX_HEARTS;
@@ -1241,7 +1298,7 @@ export class BattleEngine {
     this.screenShakeUntilTick = 0;
     this.resetTacticalRoundState();
     this.scamController.clearAll();
-    this.scamController.resetRoundCounter();
+    this.scamController.resetSequence();
     this.clearBattlefield(false);
 
     if (scenario === 'SIEGE_NIGHTMARE') {
@@ -1499,6 +1556,15 @@ export class BattleEngine {
           });
           return;
         }
+        if (card.unitId && this.sleptUnitIdsThisRound.has(card.unitId)) {
+          this.ruleContext.emitVisualCue({
+            type: 'TEXT_POP',
+            pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y },
+            text: `${card.title} 透支休眠中，本回合无法出战！`,
+            durationTicks: 24,
+          });
+          return;
+        }
         this.playerDeployEnergy = Math.max(0, this.playerDeployEnergy - actualCost);
         this.playerOverheatStacks = Math.min(
           DEPLOY_OVERHEAT_MAX_STACKS,
@@ -1628,6 +1694,10 @@ export class BattleEngine {
         this.clearBattlefield(false);
         if (this.activeScenario === 'SIEGE_NIGHTMARE') {
           this.enterPrepPhase();
+        } else if (this.activeScenario === 'PVP_ONLINE') {
+          this.draftCards = [];
+          this.enemyHandCards = [];
+          this.startCombatPhase();
         } else {
           this.enterDraftPhase();
           if (
@@ -2064,6 +2134,10 @@ export class BattleEngine {
             : 0,
         energyLockTicks: this.enemyEnergyLockTicks,
         deskTools: enemyDeskTools,
+        roulette: this.enemyRoulette.getViewModel(this.currentTick),
+        activeScams: this.activeScenario === 'PVP_ONLINE' ? [] : baseSnapshot.hud.activeScams,
+        hpSwapNotarizeAvailable: false,
+        hpSwapScamId: null,
       },
       settlement: mirroredSettlement,
     };
@@ -3080,8 +3154,10 @@ export class BattleEngine {
     });
     for (const unit of created) {
       if (faction === 'PLAYER' && this.playerBoostedUnitIdThisRound === unit.unitId) {
-        unit.attack = Math.floor((unit.attack * 20000) / BPS_BASE);
-        unit.maxHp = Math.floor((unit.maxHp * 15000) / BPS_BASE);
+        const atkMult = this.playerBoostedPowerMultiplierBps;
+        const hpMult = BPS_BASE + Math.floor((atkMult - BPS_BASE) / 2);
+        unit.attack = Math.floor((unit.attack * atkMult) / BPS_BASE);
+        unit.maxHp = Math.floor((unit.maxHp * hpMult) / BPS_BASE);
         unit.hp = unit.maxHp;
       }
       if (faction === 'PLAYER' && this.playerStolenBuffNextSpawn !== null) {
@@ -3160,6 +3236,7 @@ export class BattleEngine {
 
   private resetTacticalRoundState(): void {
     this.roulette.resetForRound(this.initialSeed, this.round);
+    this.enemyRoulette.resetForRound((this.initialSeed ^ 0x3c6ef372) >>> 0, this.round);
     this.vignetteFlashUntilTick = 0;
     this.vignetteFlashColor = null;
     this.playerOverheatStacks = 0;
@@ -3269,7 +3346,7 @@ export class BattleEngine {
   }
 
   private handleUseDeskTool(toolId: DeskToolId): void {
-    if (this.phase !== 'COMBAT' && this.phase !== 'PREP') return;
+    if (this.phase !== 'COMBAT') return;
     if (toolId === 'REDACTION') {
       if (this.redactionUsesRemaining <= 0) return;
       this.redactionUsesRemaining -= 1;
@@ -3339,11 +3416,20 @@ export class BattleEngine {
     }
   }
 
-  private handleRouletteAction(action: RouletteActionType): void {
-    if (this.phase !== 'COMBAT' && this.phase !== 'PREP') return;
+  private handleRouletteAction(
+    action: RouletteActionType,
+    faction: PlayableFaction = 'PLAYER',
+  ): void {
+    if (this.phase !== 'COMBAT') return;
+    const isPlayer = faction === 'PLAYER';
+    const drum = isPlayer ? this.roulette : this.enemyRoulette;
+    const oppFaction: PlayableFaction = isPlayer ? 'ENEMY' : 'PLAYER';
+    const oppBasePos = isPlayer ? ENEMY_BASE_POS : PLAYER_BASE_POS;
+    const selfBasePos = isPlayer ? PLAYER_BASE_POS : ENEMY_BASE_POS;
+    const selfSpawn = isPlayer ? PLAYER_SPAWN : ENEMY_SPAWN;
 
     if (action === 'PEEK') {
-      const res = this.roulette.peek(this.currentTick);
+      const res = drum.peek(this.currentTick);
       if (!res.ok || !res.shell) return;
       this.ruleContext.emitVisualCue({
         type: 'ROULETTE_PEEK',
@@ -3355,7 +3441,7 @@ export class BattleEngine {
     }
 
     if (action === 'SAW') {
-      if (!this.roulette.saw(this.currentTick)) return;
+      if (!drum.saw(this.currentTick)) return;
       this.ruleContext.emitVisualCue({
         type: 'ROULETTE_SPIN',
         pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
@@ -3363,7 +3449,7 @@ export class BattleEngine {
       });
       this.ruleContext.emitVisualCue({
         type: 'TEXT_POP',
-        pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y - 360 },
+        pos: { x: selfSpawn.x, y: selfSpawn.y - 360 },
         text: '🪚 锯短枪管：下一发实弹×2!',
         durationTicks: 30,
       });
@@ -3371,7 +3457,7 @@ export class BattleEngine {
     }
 
     if (action === 'SPIN') {
-      if (!this.roulette.spin(this.currentTick)) return;
+      if (!drum.spin(this.currentTick)) return;
       this.ruleContext.emitVisualCue({
         type: 'ROULETTE_SPIN',
         pos: { x: Math.floor(LOGICAL_WIDTH / 2), y: Math.floor(LOGICAL_HEIGHT / 2) },
@@ -3381,12 +3467,17 @@ export class BattleEngine {
     }
 
     if (action === 'RELOAD') {
-      const vm = this.roulette.getViewModel(this.currentTick);
+      const vm = drum.getViewModel(this.currentTick);
+      const curEnergy = isPlayer ? this.playerDeployEnergy : this.enemyDeployEnergy;
       if (vm.currentIndex < ROULETTE_CHAMBER_COUNT) {
-        if (this.playerDeployEnergy < ROULETTE_MANUAL_RELOAD_ENERGY_COST) return;
-        if (!this.roulette.manualReload(this.currentTick)) return;
-        this.playerDeployEnergy -= ROULETTE_MANUAL_RELOAD_ENERGY_COST;
-      } else if (!this.roulette.manualReload(this.currentTick)) {
+        if (curEnergy < ROULETTE_MANUAL_RELOAD_ENERGY_COST) return;
+        if (!drum.manualReload(this.currentTick)) return;
+        if (isPlayer) {
+          this.playerDeployEnergy -= ROULETTE_MANUAL_RELOAD_ENERGY_COST;
+        } else {
+          this.enemyDeployEnergy -= ROULETTE_MANUAL_RELOAD_ENERGY_COST;
+        }
+      } else if (!drum.manualReload(this.currentTick)) {
         return;
       }
       this.ruleContext.emitVisualCue({
@@ -3398,16 +3489,32 @@ export class BattleEngine {
     }
 
     if (action === 'SHOOT_ENEMY') {
-      const res = this.roulette.pullTrigger(this.currentTick);
+      const res = drum.pullTrigger(this.currentTick);
       if (!res.ok || !res.shell) return;
       const isSawed = res.sawedOff === true;
       if (res.shell === 'LIVE') {
-        const dmg = isSawed ? ROULETTE_ENEMY_LIVE_DMG * 2 : ROULETTE_ENEMY_LIVE_DMG;
-        const target = this.pickHighestThreatEnemy();
+        const rawDmg = isSawed ? ROULETTE_ENEMY_LIVE_DMG * 2 : ROULETTE_ENEMY_LIVE_DMG;
+        let target: UnitRuntimeState | null = null;
+        if (isPlayer) {
+          target = this.pickHighestThreatEnemy();
+        } else {
+          let bestScore = -1;
+          for (const unit of this.entities) {
+            if (unit.layer !== 'BATTLEFIELD' || unit.lifecycle !== 'ALIVE') continue;
+            if (unit.faction !== 'PLAYER') continue;
+            const score = unit.powerScore + unit.hp;
+            if (score > bestScore || (score === bestScore && target && unit.entityId < target.entityId)) {
+              bestScore = score;
+              target = unit;
+            }
+          }
+        }
         const cuePos = target
           ? { x: target.pos.x, y: target.pos.y }
-          : { x: ENEMY_BASE_POS.x, y: ENEMY_BASE_POS.y };
+          : { x: oppBasePos.x, y: oppBasePos.y };
+        let actualDmg = rawDmg;
         if (target) {
+          const hpBefore = target.hp;
           if (target.tier !== 'BOSS') {
             this.ruleContext.removeStatus(target.entityId, 'INVINCIBLE');
             this.ruleContext.removeStatus(target.entityId, 'HP_LOCKED');
@@ -3419,20 +3526,25 @@ export class BattleEngine {
             value: 1,
             stacks: 1,
           });
-          this.ruleContext.dispatchDamage(
+          const dmgEvent = this.ruleContext.dispatchDamage(
             null,
             target.entityId,
-            dmg,
+            rawDmg,
             ['TRUE_DAMAGE', 'CRITICAL'],
             0,
           );
+          actualDmg = dmgEvent.cancelled ? 0 : Math.max(0, Math.min(hpBefore, dmgEvent.amount));
         } else {
-          const baseDmg = isSawed
+          actualDmg = isSawed
             ? ROULETTE_ENEMY_BASE_LIVE_DMG + 80
             : ROULETTE_ENEMY_BASE_LIVE_DMG;
-          this.applyBaseDamage('ENEMY', baseDmg);
+          this.applyBaseDamage(oppFaction, actualDmg);
         }
-        this.grantPlayerEnergy(12);
+        if (isPlayer) {
+          this.grantPlayerEnergy(12);
+        } else {
+          this.enemyDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.enemyDeployEnergy + 12);
+        }
         this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
         this.screenShakeUntilTick = Math.max(
           this.screenShakeUntilTick,
@@ -3449,32 +3561,37 @@ export class BattleEngine {
         this.ruleContext.emitVisualCue({
           type: 'COUNTER_BANNER',
           text: isSawed
-            ? '【双倍锯管处刑！轰碎敌军 -520！】'
-            : '【恶魔左轮实弹命中！穿甲 -260！】',
+            ? `【双倍锯管处刑！轰碎敌军 -${actualDmg}！】`
+            : `【恶魔左轮实弹命中！穿甲 -${actualDmg}！】`,
           durationTicks: 44,
         });
         this.counterBannerPriorityUntilTick = Math.max(
           this.counterBannerPriorityUntilTick,
           this.currentTick + 20,
         );
-        this.roulette.recordOutcome(
+        drum.recordOutcome(
           isSawed
-            ? '🔥 双倍锯管实弹命中！造成 520 真实伤害并返还 +12 能量！'
-            : '🔴 实弹命中高威胁敌军！造成 260 真实伤害并返还 +12 能量！',
+            ? `🔥 双倍锯管实弹命中！造成 ${actualDmg} 真实伤害并返还 +12 能量！`
+            : `🔴 实弹命中高威胁目标！造成 ${actualDmg} 真实伤害并返还 +12 能量！`,
           'JACKPOT',
           this.currentTick,
           'INC',
         );
+        this.checkCombatEnd();
       } else {
-        this.enemyDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.enemyDeployEnergy + 15);
+        if (isPlayer) {
+          this.enemyDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.enemyDeployEnergy + 15);
+        } else {
+          this.playerDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.playerDeployEnergy + 15);
+        }
         this.ruleContext.emitVisualCue({
           type: 'ROULETTE_BLANK',
-          pos: { x: ENEMY_BASE_POS.x, y: ENEMY_BASE_POS.y },
+          pos: { x: oppBasePos.x, y: oppBasePos.y },
           text: '咔嗒！空包哑火...',
           durationTicks: 22,
         });
-        this.roulette.recordOutcome(
-          '⚪ 咔嗒！向敌方打出空包弹，敌方趁机 +15 能量！',
+        drum.recordOutcome(
+          '⚪ 咔嗒！打出空包弹，对手趁机 +15 能量！',
           'BLANK',
           this.currentTick,
           'KEEP',
@@ -3484,20 +3601,27 @@ export class BattleEngine {
     }
 
     if (action === 'SHOOT_SELF') {
-      const res = this.roulette.pullTrigger(this.currentTick);
+      const res = drum.pullTrigger(this.currentTick);
       if (!res.ok || !res.shell) return;
       const isSawed = res.sawedOff === true;
       if (res.shell === 'BLANK') {
         const gain = isSawed ? ROULETTE_SELF_BLANK_SAWED_ENERGY : ROULETTE_SELF_BLANK_ENERGY;
-        this.playerDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.playerDeployEnergy + gain);
-        this.playerOverheatStacks = 0;
-        this.playerOverheatExpiresTick = 0;
-        this.energyLockTicks = 0;
+        if (isPlayer) {
+          this.playerDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.playerDeployEnergy + gain);
+          this.playerOverheatStacks = 0;
+          this.playerOverheatExpiresTick = 0;
+          this.energyLockTicks = 0;
+        } else {
+          this.enemyDeployEnergy = Math.min(DEPLOY_ENERGY_MAX, this.enemyDeployEnergy + gain);
+          this.enemyOverheatStacks = 0;
+          this.enemyOverheatExpiresTick = 0;
+          this.enemyEnergyLockTicks = 0;
+        }
         for (const ally of this.entities) {
           if (
             ally.layer !== 'BATTLEFIELD' ||
             ally.lifecycle !== 'ALIVE' ||
-            ally.faction !== 'PLAYER'
+            ally.faction !== faction
           ) {
             continue;
           }
@@ -3514,12 +3638,12 @@ export class BattleEngine {
         this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
         this.ruleContext.emitVisualCue({
           type: 'ROULETTE_BLANK',
-          pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y },
+          pos: { x: selfBasePos.x, y: selfBasePos.y },
           durationTicks: 22,
         });
         this.ruleContext.emitVisualCue({
           type: 'ENERGY_REFUND',
-          pos: { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y - 260 },
+          pos: { x: selfSpawn.x, y: selfSpawn.y - 260 },
           text: `⚡ 赌命成功 +${gain}！`,
           durationTicks: 30,
         });
@@ -3532,7 +3656,7 @@ export class BattleEngine {
           this.counterBannerPriorityUntilTick,
           this.currentTick + 20,
         );
-        this.roulette.recordOutcome(
+        drum.recordOutcome(
           `✨ 空包赌命大成功！获 +${gain} 能量 · 清零过热/锁能 · 全军狂暴 4s！`,
           'JACKPOT',
           this.currentTick,
@@ -3540,16 +3664,16 @@ export class BattleEngine {
         );
       } else {
         const selfDmg = isSawed ? ROULETTE_SELF_LIVE_SAWED_DMG : ROULETTE_SELF_LIVE_DMG;
-        this.applyBaseDamage('PLAYER', selfDmg);
-        if (this.playerBaseHp <= 0) {
-          this.recentDeathCauses.push('俄罗斯轮盘走火自裁');
-          if (this.recentDeathCauses.length > 8) {
-            this.recentDeathCauses.shift();
-          }
+        this.applyBaseDamage(faction, selfDmg);
+        const selfHpAfter = isPlayer ? this.playerBaseHp : this.enemyBaseHp;
+        if (isPlayer && selfHpAfter <= 0) {
+          this.recentDeathCauses = ['俄罗斯轮盘走火自裁', ...this.recentDeathCauses].slice(0, 6);
         }
-        const firstScam = this.scamController
-          .getActiveScams()
-          .find((scam) => scam.type !== 'UI_HIDDEN_AVATAR');
+        const firstScam = isPlayer
+          ? this.scamController
+              .getActiveScams()
+              .find((scam) => scam.type !== 'UI_HIDDEN_AVATAR')
+          : undefined;
         if (firstScam) {
           this.scamController.removeByType(firstScam.type);
         }
@@ -3559,20 +3683,20 @@ export class BattleEngine {
         this.hitStopVisualUntilTick = Math.max(this.hitStopVisualUntilTick, this.currentTick + 3);
         this.ruleContext.emitVisualCue({
           type: 'ROULETTE_LIVE',
-          pos: { x: PLAYER_BASE_POS.x, y: PLAYER_BASE_POS.y },
+          pos: { x: selfBasePos.x, y: selfBasePos.y },
           text: isSawed ? 'SAWED' : 'LIVE',
           durationTicks: 24,
         });
         this.ruleContext.emitVisualCue({
           type: 'COUNTER_BANNER',
-          text: `【俄罗斯轮盘走火！我方基地自损 -${selfDmg} HP！】`,
+          text: `【俄罗斯轮盘走火！基地自损 -${selfDmg} HP！】`,
           durationTicks: 46,
         });
         this.counterBannerPriorityUntilTick = Math.max(
           this.counterBannerPriorityUntilTick,
           this.currentTick + 20,
         );
-        this.roulette.recordOutcome(
+        drum.recordOutcome(
           firstScam
             ? `💀 走火自损 -${selfDmg} HP！（顺手轰碎了 1 条 UI 诈骗…）`
             : `💀 走火自损 -${selfDmg} HP！连胜已归零！`,
@@ -3580,6 +3704,9 @@ export class BattleEngine {
           this.currentTick,
           'RESET',
         );
+        if (selfHpAfter <= 0) {
+          this.checkCombatEnd();
+        }
       }
     }
   }
@@ -3819,7 +3946,25 @@ export class BattleEngine {
     for (const zone of this.zones) {
       if (zone.type !== 'ANTI_GIMMICK') continue;
       if (!isZoneActive(zone, this.currentTick)) continue;
-      if (zone.faction === entity.faction) continue;
+      const sameSide =
+        zone.faction === entity.faction ||
+        (zone.faction === 'ENEMY' && entity.faction === 'BOSS') ||
+        (zone.faction === 'BOSS' && entity.faction === 'ENEMY');
+      if (sameSide) continue;
+      if (isInsideZone(entity.pos, zone)) return true;
+    }
+    return false;
+  }
+
+  private isInFriendlyAntiGimmickField(entity: UnitRuntimeState): boolean {
+    for (const zone of this.zones) {
+      if (zone.type !== 'ANTI_GIMMICK') continue;
+      if (!isZoneActive(zone, this.currentTick)) continue;
+      const sameSide =
+        zone.faction === entity.faction ||
+        (zone.faction === 'ENEMY' && entity.faction === 'BOSS') ||
+        (zone.faction === 'BOSS' && entity.faction === 'ENEMY');
+      if (!sameSide) continue;
       if (isInsideZone(entity.pos, zone)) return true;
     }
     return false;
@@ -3939,6 +4084,7 @@ export class BattleEngine {
     }
     if (result.boostedUnitId) {
       this.playerBoostedUnitIdThisRound = result.boostedUnitId;
+      this.playerBoostedPowerMultiplierBps = result.boostedPowerMultiplierBps ?? 20000;
     }
     if (result.sleepNextRoundUnitId) {
       this.pendingSleepUnitIdsNextRound.add(result.sleepNextRoundUnitId);

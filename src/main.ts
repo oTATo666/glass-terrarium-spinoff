@@ -40,7 +40,11 @@ if (canvas && hudRoot) {
   let paused = false;
   let lastTimestampMs: number | null = null;
   let accumulatorMs = 0;
+  let heartbeatAccumMs = 0;
   let inviteLobbyOpen = false;
+  /** 严格隔离「联机模式」与「单人模式」：断线绝不静默退化回单人推帧 */
+  let onlineModeActive = false;
+  let disconnectOverlayOpen = false;
   let latestUpdateResult: UpdateCheckResult = {
     status: 'IDLE',
     currentVersion: APP_VERSION,
@@ -49,25 +53,70 @@ if (canvas && hudRoot) {
     remoteBuildId: null,
     changelog: [],
     forceReload: false,
-    message: '点击「立即检查」向 /version.json 检查是否有新版本发布。',
+    message: '点击「立即检查」向版本清单检查是否有新版本发布。',
   };
 
   const metaEl = document.createElement('div');
   metaEl.className = 'dbg-meta';
 
+  // 联机状态徽章（置于顶部双血条与阶段条之间的净空带，绝不压盖底部卡牌）
   const onlineBadgeEl = document.createElement('div');
   onlineBadgeEl.style.cssText =
-    'position:absolute;left:50%;bottom:168px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:3px 8px;border:1.5px solid #ffd166;background:rgba(24,14,42,0.94);color:#ffd166;font-size:9px;font-weight:700;z-index:20;pointer-events:auto;white-space:nowrap;';
+    'position:absolute;left:50%;top:142px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:2px 8px;border:1.5px solid #ffd166;background:rgba(24,14,42,0.95);color:#ffd166;font-size:9px;font-weight:700;z-index:22;pointer-events:auto;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,0.65);';
   const onlineBadgeText = document.createElement('span');
   const onlineLeaveBtn = document.createElement('button');
   onlineLeaveBtn.type = 'button';
-  onlineLeaveBtn.textContent = '退出';
+  onlineLeaveBtn.textContent = '退出联机';
   onlineLeaveBtn.style.cssText =
     'padding:1px 5px;border:1px solid #ff2e55;background:#3a0d1d;color:#ffd0da;font-family:inherit;font-size:8.5px;font-weight:700;cursor:pointer;';
   onlineBadgeEl.append(onlineBadgeText, onlineLeaveBtn);
 
+  // 联机断线中断遮罩（防止对手断线后静默变单人）
+  const disconnectOverlayEl = document.createElement('div');
+  disconnectOverlayEl.style.cssText =
+    'position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(7,6,15,0.82);z-index:76;pointer-events:auto;';
+  const disconnectCard = document.createElement('div');
+  disconnectCard.style.cssText =
+    'width:82%;padding:16px 14px;display:flex;flex-direction:column;gap:10px;text-align:center;background:linear-gradient(180deg,rgba(42,16,38,0.98),rgba(14,9,26,0.99));border:2px solid #ff2e55;box-shadow:0 12px 38px rgba(0,0,0,0.88);color:#e8f1ff;';
+  const disconnectTitle = document.createElement('div');
+  disconnectTitle.style.cssText = 'font-size:15px;font-weight:700;color:#ffd166;';
+  disconnectTitle.textContent = '⚡ 联机连接已中断';
+  const disconnectMsg = document.createElement('div');
+  disconnectMsg.style.cssText = 'font-size:11px;line-height:1.5;color:#ffd0da;';
+  disconnectMsg.textContent = '与对手的连接已断开，对局已暂停（不会自动切换为单人模式）。';
+  const disconnectBtnRow = document.createElement('div');
+  disconnectBtnRow.style.cssText = 'display:flex;gap:8px;justify-content:center;';
+  const backToLobbyBtn = document.createElement('button');
+  backToLobbyBtn.type = 'button';
+  backToLobbyBtn.textContent = '🌐 返回联机大厅';
+  backToLobbyBtn.style.cssText =
+    'flex:1;padding:8px 6px;border:1.5px solid #62e6d8;background:#122b3f;color:#62e6d8;font-family:inherit;font-size:10.5px;font-weight:700;cursor:pointer;';
+  const exitToSoloBtn = document.createElement('button');
+  exitToSoloBtn.type = 'button';
+  exitToSoloBtn.textContent = '⚔ 退出回单人';
+  exitToSoloBtn.style.cssText =
+    'flex:1;padding:8px 6px;border:1.5px solid #ffd166;background:#3b2610;color:#ffd166;font-family:inherit;font-size:10.5px;font-weight:700;cursor:pointer;';
+  disconnectBtnRow.append(backToLobbyBtn, exitToSoloBtn);
+  disconnectCard.append(disconnectTitle, disconnectMsg, disconnectBtnRow);
+  disconnectOverlayEl.append(disconnectCard);
+
+  let stepBtnRef: HTMLButtonElement | null = null;
+
+  const hideDisconnectOverlay = (): void => {
+    disconnectOverlayOpen = false;
+    disconnectOverlayEl.style.display = 'none';
+  };
+
+  const exitOnlineToSolo = (targetScenario: PlayScenarioId = 'SIEGE_NIGHTMARE'): void => {
+    onlineModeActive = false;
+    hideDisconnectOverlay();
+    multiplayer.leaveRoom();
+    engine.startScenario(targetScenario);
+    renderAndSync();
+  };
+
   const getCurrentSnapshot = () =>
-    multiplayer.isInMatch()
+    onlineModeActive
       ? engine.getRenderSnapshot(multiplayer.getLocalFaction())
       : engine.getRenderSnapshot();
 
@@ -76,8 +125,9 @@ if (canvas && hudRoot) {
     const pool = engine.getPoolStats();
     const profile = profileStore.getState();
     const mpSnap = multiplayer.getSnapshot();
+    const modeLabel = onlineModeActive ? '联机模式' : '单人模式';
     metaEl.textContent =
-      `版本: v${APP_VERSION} (${APP_BUILD_ID})\n` +
+      `模式: ${modeLabel} | 版本: v${APP_VERSION} (${APP_BUILD_ID})\n` +
       `场景: ${engine.getScenario()} | 阶段: ${snap.hud.phase}\n` +
       `Tick: ${snap.tick} | 回合: ${snap.hud.round} | 实体: ${snap.entities.length}\n` +
       `基地: ${snap.hud.player.hp}/${snap.hud.player.maxHp} vs ${snap.hud.enemy.hp}/${snap.hud.enemy.maxHp}\n` +
@@ -85,12 +135,21 @@ if (canvas && hudRoot) {
       `能量: ${snap.hud.player.deployEnergy ?? 0}/${snap.hud.player.deployEnergyMax ?? 100} | 死亡: ${profile.totalDeaths}\n` +
       `对象池: active=${pool.active} pooled=${pool.pooled} alloc=${pool.allocated}`;
 
-    if (multiplayer.isInMatch()) {
+    if (stepBtnRef) {
+      stepBtnRef.disabled = onlineModeActive;
+      stepBtnRef.style.opacity = onlineModeActive ? '0.4' : '1';
+    }
+
+    if (onlineModeActive) {
       onlineBadgeEl.style.display = 'flex';
       const roleLabel = mpSnap.role === 'HOST' ? '房主' : '受邀方';
-      onlineBadgeText.textContent = mpSnap.desyncDetected
-        ? `⚠ 房 ${mpSnap.inviteCode} 同步差异`
-        : `🟢 联机房 ${mpSnap.inviteCode} · ${roleLabel}`;
+      if (mpSnap.state === 'DISCONNECTED' || mpSnap.state === 'ERROR') {
+        onlineBadgeText.textContent = `🔴 联机中断 · 房 ${mpSnap.inviteCode}`;
+      } else if (mpSnap.desyncDetected) {
+        onlineBadgeText.textContent = `⚠ 房 ${mpSnap.inviteCode} 同步差异`;
+      } else {
+        onlineBadgeText.textContent = `🟢 联机房 ${mpSnap.inviteCode} · ${roleLabel}`;
+      }
     } else {
       onlineBadgeEl.style.display = 'none';
     }
@@ -98,7 +157,7 @@ if (canvas && hudRoot) {
 
   function renderAndSync(): void {
     const snap = getCurrentSnapshot();
-    if (!multiplayer.isInMatch()) {
+    if (!onlineModeActive) {
       metaShell.syncFromSnapshot(snap, engine.getNarrativeLog());
     }
     renderer.render(snap);
@@ -110,15 +169,43 @@ if (canvas && hudRoot) {
       if (inviteLobbyOpen) {
         inviteLobby.render(mpSnap);
       }
+      if (
+        onlineModeActive &&
+        (mpSnap.state === 'DISCONNECTED' || mpSnap.state === 'ERROR') &&
+        !disconnectOverlayOpen &&
+        !inviteLobbyOpen
+      ) {
+        disconnectOverlayOpen = true;
+        disconnectMsg.textContent =
+          mpSnap.errorMessage || '与对手的连接已断开，对局已暂停（不会自动切换为单人模式）。';
+        disconnectOverlayEl.style.display = 'flex';
+      }
       updateDebugPanel();
     },
     onMatchStart: (cfg) => {
+      onlineModeActive = true;
+      hideDisconnectOverlay();
+      accumulatorMs = 0;
+      heartbeatAccumMs = 0;
       engine.startOnlineMatch(cfg);
       inviteLobbyOpen = false;
       inviteLobby.hide();
       metaShell.closeAll();
       renderAndSync();
     },
+  });
+
+  backToLobbyBtn.addEventListener('click', () => {
+    onlineModeActive = false;
+    hideDisconnectOverlay();
+    multiplayer.leaveRoom();
+    inviteLobbyOpen = true;
+    inviteLobby.render(multiplayer.getSnapshot());
+    updateDebugPanel();
+  });
+
+  exitToSoloBtn.addEventListener('click', () => {
+    exitOnlineToSolo('SIEGE_NIGHTMARE');
   });
 
   const inviteLobby = new InviteLobbyPanel({
@@ -154,9 +241,12 @@ if (canvas && hudRoot) {
       multiplayer.startMatch();
     },
     onLeaveRoom: () => {
+      const wasOnline = onlineModeActive;
+      onlineModeActive = false;
+      hideDisconnectOverlay();
       multiplayer.leaveRoom();
       inviteLobby.render(multiplayer.getSnapshot());
-      if (engine.getScenario() === 'PVP_ONLINE') {
+      if (wasOnline || engine.getScenario() === 'PVP_ONLINE') {
         engine.startScenario('SIEGE_NIGHTMARE');
       }
       renderAndSync();
@@ -168,9 +258,7 @@ if (canvas && hudRoot) {
   });
 
   onlineLeaveBtn.addEventListener('click', () => {
-    multiplayer.leaveRoom();
-    engine.startScenario('SIEGE_NIGHTMARE');
-    renderAndSync();
+    exitOnlineToSolo('SIEGE_NIGHTMARE');
   });
 
   const runUpdateCheck = async (showModal: boolean): Promise<void> => {
@@ -178,7 +266,7 @@ if (canvas && hudRoot) {
       latestUpdateResult = {
         ...latestUpdateResult,
         status: 'CHECKING',
-        message: '正在向 /version.json 检查更新…',
+        message: '正在检查新版本…',
       };
       updateModal.render(latestUpdateResult);
     }
@@ -210,8 +298,9 @@ if (canvas && hudRoot) {
   const metaShell = new MetaShellController({
     store: profileStore,
     onStartScenario: (scenario) => {
-      if (multiplayer.isInMatch()) {
-        multiplayer.leaveRoom();
+      if (onlineModeActive) {
+        exitOnlineToSolo(scenario);
+        return;
       }
       engine.startScenario(scenario);
       renderAndSync();
@@ -242,7 +331,13 @@ if (canvas && hudRoot) {
   });
 
   renderer.mount((cmd) => {
-    if (multiplayer.isInMatch()) {
+    if (onlineModeActive) {
+      if (!multiplayer.isInMatch()) return;
+      if (cmd.type === 'SWITCH_SCENARIO') return;
+      if (cmd.type === 'START_NEXT_ROUND' && getCurrentSnapshot().settlement?.matchEnded) {
+        multiplayer.requestRematch();
+        return;
+      }
       multiplayer.queueLocalCommand(cmd);
       return;
     }
@@ -251,7 +346,7 @@ if (canvas && hudRoot) {
   });
 
   metaShell.mount(hudRoot);
-  hudRoot.append(onlineBadgeEl, inviteLobby.element, updateModal.element);
+  hudRoot.append(onlineBadgeEl, disconnectOverlayEl, inviteLobby.element, updateModal.element);
   metaShell.openOverlay('TERMINAL');
 
   // 检查是否从 ?invite=XXXXXX 分享链接进入，若是则自动打开邀请联机大厅并预填邀请码
@@ -306,7 +401,10 @@ if (canvas && hudRoot) {
       btn.className = 'dbg-btn';
       btn.textContent = item.label;
       btn.addEventListener('click', () => {
-        if (multiplayer.isInMatch()) multiplayer.leaveRoom();
+        if (onlineModeActive) {
+          exitOnlineToSolo(item.id);
+          return;
+        }
         engine.startScenario(item.id);
         renderAndSync();
       });
@@ -343,6 +441,7 @@ if (canvas && hudRoot) {
       btn.className = 'dbg-btn';
       btn.textContent = item.label;
       btn.addEventListener('click', () => {
+        if (onlineModeActive) return;
         engine.debugTriggerScam(item.type);
         renderAndSync();
       });
@@ -386,7 +485,9 @@ if (canvas && hudRoot) {
     stepBtn.type = 'button';
     stepBtn.className = 'dbg-btn';
     stepBtn.textContent = '单步 +1 Tick';
+    stepBtnRef = stepBtn;
     stepBtn.addEventListener('click', () => {
+      if (onlineModeActive) return;
       engine.stepTick();
       renderAndSync();
     });
@@ -408,6 +509,7 @@ if (canvas && hudRoot) {
       btn.className = 'dbg-btn';
       btn.textContent = preset.label;
       btn.addEventListener('click', () => {
+        if (onlineModeActive) return;
         for (const id of preset.ids) engine.equipSystem(id);
         renderAndSync();
       });
@@ -451,6 +553,16 @@ if (canvas && hudRoot) {
 
   renderAndSync();
 
+  // 后台标签页保活泵（同机双开切标签时避免 rAF 暂停导致对手卡住）
+  window.setInterval(() => {
+    if (document.hidden && onlineModeActive && multiplayer.isInMatch()) {
+      if (multiplayer.advanceStep(engine)) {
+        renderAndSync();
+      }
+      multiplayer.sendHeartbeat();
+    }
+  }, TICK_MS * 2);
+
   // 使用 requestAnimationFrame 回调参数计算 dt，严禁调用 performance.now() / Date.now()
   const frameLoop = (timestampMs: number): void => {
     if (lastTimestampMs === null) {
@@ -460,10 +572,16 @@ if (canvas && hudRoot) {
     lastTimestampMs = timestampMs;
     const clampedDelta = Math.max(0, Math.min(200, rawDelta));
 
-    if (!paused && !metaShell.isOverlayOpen() && !inviteLobbyOpen) {
-      accumulatorMs += clampedDelta;
-      let stepped = false;
+    if (onlineModeActive) {
+      // 联机模式：即使打开了图鉴/大厅/暂停也持续泵锁步帧与心跳，断线时绝不回退单人推帧
       if (multiplayer.isInMatch()) {
+        heartbeatAccumMs += clampedDelta;
+        if (heartbeatAccumMs >= 4000) {
+          heartbeatAccumMs = 0;
+          multiplayer.sendHeartbeat();
+        }
+        accumulatorMs += clampedDelta;
+        let stepped = false;
         while (accumulatorMs >= TICK_MS * 2) {
           const advanced = multiplayer.advanceStep(engine);
           if (!advanced) {
@@ -473,18 +591,28 @@ if (canvas && hudRoot) {
           accumulatorMs -= TICK_MS * 2;
           stepped = true;
         }
-      } else {
-        while (accumulatorMs >= TICK_MS) {
-          engine.stepTick();
-          accumulatorMs -= TICK_MS;
-          stepped = true;
+        if (stepped) {
+          renderAndSync();
+        } else {
+          renderer.renderVisualFrame(clampedDelta);
         }
+      }
+    } else if (!paused && !metaShell.isOverlayOpen() && !inviteLobbyOpen) {
+      accumulatorMs += clampedDelta;
+      let stepped = false;
+      while (accumulatorMs >= TICK_MS) {
+        engine.stepTick();
+        accumulatorMs -= TICK_MS;
+        stepped = true;
       }
       if (stepped) {
         renderAndSync();
       } else {
         renderer.renderVisualFrame(clampedDelta);
       }
+    } else {
+      // 暂停时仅刷新轮盘旋转动画等纯 UI 视觉
+      renderer.renderVisualFrame(clampedDelta);
     }
 
     window.requestAnimationFrame(frameLoop);

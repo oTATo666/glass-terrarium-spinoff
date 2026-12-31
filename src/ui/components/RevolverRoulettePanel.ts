@@ -39,6 +39,7 @@ function setText(node: HTMLElement, text: string): void {
  */
 export class RevolverRoulettePanel {
   readonly element: HTMLDivElement;
+  private readonly panelEl: HTMLDivElement;
   private readonly onCommand: (cmd: PlayerCommand) => void;
   private readonly onClose: () => void;
   private readonly magBadgeEl: HTMLSpanElement;
@@ -59,10 +60,12 @@ export class RevolverRoulettePanel {
 
   private isOpen = false;
   private latestTick = 0;
+  private latestVm: RouletteViewModel | null = null;
   private lastDrumAngle = 0;
   private lastRenderMag = 0;
   private lastActionSeenTick = -1;
   private spinBurstFrames = 0;
+  private visualAccumMs = 0;
 
   constructor(options: RevolverRoulettePanelOptions) {
     this.onCommand = options.onCommand;
@@ -70,9 +73,16 @@ export class RevolverRoulettePanel {
 
     this.element = createEl(
       'div',
-      `position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);width:90%;box-sizing:border-box;display:none;flex-direction:column;gap:8px;padding:11px 11px 10px;border-radius:6px;background:linear-gradient(180deg,rgba(32,18,46,0.97) 0%,rgba(12,8,24,0.98) 100%);border:2px solid ${C.gold};box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),inset 0 0 0 1px rgba(255,46,85,0.45),0 14px 44px rgba(0,0,0,0.88);font-family:${PIXEL_FONT_FAMILY};color:${C.text};pointer-events:auto;z-index:48;`,
+      `position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(7,6,15,0.62);pointer-events:auto;z-index:48;font-family:${PIXEL_FONT_FAMILY};color:${C.text};`,
     );
-    this.element.className = 'roulette-panel';
+    this.element.className = 'roulette-backdrop';
+
+    this.panelEl = createEl(
+      'div',
+      `position:relative;width:90%;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:11px 11px 10px;border-radius:6px;background:linear-gradient(180deg,rgba(32,18,46,0.98) 0%,rgba(12,8,24,0.99) 100%);border:2px solid ${C.gold};box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),inset 0 0 0 1px rgba(255,46,85,0.45),0 14px 44px rgba(0,0,0,0.88);font-family:${PIXEL_FONT_FAMILY};color:${C.text};pointer-events:auto;`,
+    );
+    this.panelEl.className = 'roulette-panel';
+    this.element.append(this.panelEl);
 
     // 顶栏：标题 + 弹匣号 + 收起按钮
     const header = createEl(
@@ -181,7 +191,7 @@ export class RevolverRoulettePanel {
     this.shootSelfBtn.addEventListener('click', () => this.dispatch('SHOOT_SELF'));
 
     triggerRow.append(this.shootEnemyBtn, this.shootSelfBtn);
-    this.element.append(header, body, this.outcomeEl, triggerRow);
+    this.panelEl.append(header, body, this.outcomeEl, triggerRow);
   }
 
   private makeToolBtn(label: string, accent: string, action: RouletteActionType): HTMLButtonElement {
@@ -222,8 +232,18 @@ export class RevolverRoulettePanel {
     this.element.style.display = 'none';
   }
 
+  /** 60fps 纯视觉旋转更新（暂停时仍保持丝滑弹巢转动） */
+  renderVisualFrame(dtMs: number): void {
+    if (!this.isOpen || !this.latestVm) return;
+    this.visualAccumMs += Math.max(0, Math.min(50, dtMs));
+    if (this.visualAccumMs < 14) return;
+    this.visualAccumMs = 0;
+    this.drawCylinder(this.latestVm, this.latestTick);
+  }
+
   render(vm: RouletteViewModel | undefined, tick: number, playerEnergy = 0): void {
     this.latestTick = tick;
+    this.latestVm = vm ?? null;
     if (!vm || !this.isOpen) {
       this.element.style.display = 'none';
       return;

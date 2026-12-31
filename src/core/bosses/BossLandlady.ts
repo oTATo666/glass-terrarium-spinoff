@@ -368,8 +368,9 @@ export function createBossLandladyContract(hooks: LandladyHooks): BossContract {
         hooks.onFakeEmptyHpCleared();
       }
 
-      // P3 交替左右角落触发红线即死封锁
+      // P3 交替左右角落触发红线即死封锁（眩晕期间暂缓新预警）
       if (
+        !ctx.hasStatus(bossEntity, 'STUNNED') &&
         state.currentPhaseIndex === 3 &&
         state.pendingRedlineTick === null &&
         ctx.tick >= nextP3RedlineTick

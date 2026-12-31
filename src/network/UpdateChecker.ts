@@ -116,7 +116,11 @@ export async function checkForAppUpdate(
   const currentVersion = options.currentVersion ?? APP_VERSION;
   const currentBuildId = options.currentBuildId ?? APP_BUILD_ID;
   const currentProtocol = options.currentProtocol ?? MULTIPLAYER_PROTOCOL_VERSION;
-  const baseUrl = options.manifestUrl ?? './version.json';
+  const metaEnv = (import.meta as { env?: { BASE_URL?: string } }).env;
+  const basePath =
+    metaEnv && typeof metaEnv.BASE_URL === 'string' ? metaEnv.BASE_URL : '/';
+  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+  const baseUrl = options.manifestUrl ?? `${normalizedBase}version.json`;
   const fetchFn = options.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
 
   if (!fetchFn) {

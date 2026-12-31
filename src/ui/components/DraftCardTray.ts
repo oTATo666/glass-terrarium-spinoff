@@ -30,7 +30,7 @@ export interface DraftCardTrayOptions {
 
 const SLOT_ANCHORS: readonly UiAnchorSlot[] = ['CARD_SLOT_0', 'CARD_SLOT_1', 'CARD_SLOT_2'];
 const SLOT_NORM_X: readonly number[] = [0.17, 0.5, 0.83];
-const SLOT_NORM_Y = 0.835;
+const SLOT_NORM_Y = 0.822;
 const MAX_CARD_SLOTS = 3;
 const DISABLED_BORDER = '#4a4668';
 
@@ -115,7 +115,7 @@ export class DraftCardTray {
 
     this.refreshBtn = createEl(
       'button',
-      `position:absolute;left:50%;top:71%;transform:translate(-50%,-50%);pointer-events:auto;display:flex;align-items:center;gap:5px;padding:4px 10px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:10px;font-weight:700;line-height:1.2;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};z-index:6;white-space:nowrap;`,
+      `position:absolute;left:50%;top:69.2%;transform:translate(-50%,-50%);pointer-events:auto;display:flex;align-items:center;gap:5px;padding:4px 10px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:10px;font-weight:700;line-height:1.2;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};z-index:6;white-space:nowrap;`,
     );
     this.refreshBtn.type = 'button';
     this.refreshLabelEl = createEl('span', '', '刷新卡池');
@@ -313,7 +313,9 @@ export class DraftCardTray {
       pointerId = null;
       isDragging = false;
       root.classList.remove('draft-card--dragging');
-      this.onDragPreview?.(null);
+      if (wasDragging) {
+        this.onDragPreview?.(null);
+      }
 
       const hud = this.latestHud;
       if (!hud) return;
@@ -335,10 +337,13 @@ export class DraftCardTray {
 
     root.addEventListener('pointerup', finishPointer);
     root.addEventListener('pointercancel', () => {
+      const wasDragging = isDragging;
       pointerId = null;
       isDragging = false;
       root.classList.remove('draft-card--dragging');
-      this.onDragPreview?.(null);
+      if (wasDragging) {
+        this.onDragPreview?.(null);
+      }
     });
     return { root, iconWrap, titleEl, costBadgeEl, subtitleEl, metaEl, dodgeEl, blackoutMaskEl };
   }
@@ -434,6 +439,9 @@ export class DraftCardTray {
     }
     if (card.actionType === 'EVOLVE') {
       return `进化 · 战力 ${card.powerScore}`;
+    }
+    if (card.subtitle.includes('兵力')) {
+      return `战力 ${card.powerScore}`;
     }
     return `兵力 +${card.spawnCount} · 战力 ${card.powerScore}`;
   }

@@ -85,17 +85,21 @@ export type LockstepWireMessage =
     }
   | {
       readonly type: 'START_MATCH';
+      readonly matchId: number;
       readonly seed: number;
       readonly hostDeckUnitIds: readonly UnitId[];
       readonly guestDeckUnitIds: readonly UnitId[];
     }
   | {
       readonly type: 'LOCKSTEP_FRAME';
+      readonly matchId: number;
       readonly turn: number;
       readonly faction: PlayableFaction;
       readonly commands: readonly PlayerCommand[];
       readonly stateHash: number | null;
     }
+  | { readonly type: 'PING' }
+  | { readonly type: 'PONG' }
   | {
       readonly type: 'DESYNC_ALERT';
       readonly turn: number;

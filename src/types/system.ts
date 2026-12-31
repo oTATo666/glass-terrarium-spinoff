@@ -54,6 +54,7 @@ export interface SystemEffectResult {
   readonly exposedOwnUnitId?: UnitId | null;
   readonly stolenBuffType?: StatusEffectType | null;
   readonly boostedUnitId?: UnitId | null;
+  readonly boostedPowerMultiplierBps?: number;
   readonly sleepNextRoundUnitId?: UnitId | null;
   readonly alignmentMode?: 'GOOD_HEAL' | 'EVIL_EXPLODE';
   readonly blockOwnReviveThisRound?: boolean;
