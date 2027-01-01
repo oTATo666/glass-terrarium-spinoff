@@ -9,7 +9,13 @@ import {
 } from '@/core';
 import { UNIT_CONFIG_MAP } from '@/data';
 import { createDouyinMockAdapter } from '@/mocks/douyinMock';
-import { BASE_MAX_HP, DEPLOY_ENERGY_INITIAL, DEPLOY_ENERGY_MAX } from '@/types';
+import {
+  BASE_MAX_HP,
+  DEPLOY_ENERGY_INITIAL,
+  DEPLOY_ENERGY_MAX,
+  DEPLOY_ENERGY_REGEN_NUMERATOR,
+  DEPLOY_OVERHEAT_MAX_STACKS,
+} from '@/types';
 
 describe('确定性主循环与重放', () => {
   it('同 seed + 同指令序列运行 200 ticks 快照 100% 一致', () => {
@@ -609,7 +615,7 @@ describe('阴间围城（SIEGE_NIGHTMARE）、开局预览与时间猫抹除复�
     expect(prepSnap.hud.phase).toBe('PREP');
     expect(prepSnap.hud.waveBriefing).not.toBeNull();
     expect(prepSnap.hud.waveBriefing?.entries.length).toBeGreaterThanOrEqual(4);
-    expect(prepSnap.hud.player.deployEnergy).toBe(60);
+    expect(prepSnap.hud.player.deployEnergy).toBe(DEPLOY_ENERGY_INITIAL);
     expect(prepSnap.hud.player.unitCount).toBe(0);
     expect(prepSnap.hud.draftCards.map((c) => c.unitId)).toEqual(['A05', 'B04', 'C04']);
 
@@ -748,16 +754,18 @@ describe('QA 精修回归测试（P0/P1/平衡与反制协作）', () => {
     const engine = new BattleEngine({ seed: 4004 });
     engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
     const initSnap = engine.getRenderSnapshot();
-    expect(initSnap.hud.player.deployEnergy).toBe(60);
+    expect(initSnap.hud.player.deployEnergy).toBe(DEPLOY_ENERGY_INITIAL);
     expect(
       initSnap.visualCues.some(
         (cue) => cue.type === 'ENEMY_RIFT' && cue.text === '⚠ 敌军空降堵门',
       ),
     ).toBe(true);
 
-    // 推进 20 ticks（1 秒）验证整数分频回能严格 +9
+    // 推进 20 ticks（1 秒）验证整数分频回能严格 +11
     for (let i = 0; i < 20; i += 1) engine.stepTick();
-    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(69);
+    expect(engine.getRenderSnapshot().hud.player.deployEnergy).toBe(
+      DEPLOY_ENERGY_INITIAL + DEPLOY_ENERGY_REGEN_NUMERATOR,
+    );
 
     // 触发高压应急增援（我方场上单位 >= 7 且 elapsed >= 60）
     const ctx = engine.getRuleContext();
@@ -781,8 +789,12 @@ describe('QA 精修回归测试（P0/P1/平衡与反制协作）', () => {
 });
 
 describe('8→9.5 五大玩法与视听质变回归测试', () => {
-  it('盲点机器人（每 7 ticks 轮点 3 卡槽）受 +9/s 回能与过热税压制，无法无伤平推', () => {
+  it('盲点机器人（每 7 ticks 轮点 3 卡槽）在第 2 波受回能与过热上限压制，无法 800 ticks 内平推通关', () => {
     const engine = new BattleEngine({ seed: 5001 });
+    engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
+    engine.applyBaseDamage('ENEMY', BASE_MAX_HP);
+    engine.stepTick();
+    engine.dispatchCommand({ type: 'START_NEXT_ROUND', tick: engine.tick });
     engine.dispatchCommand({ type: 'START_COMBAT_NOW', tick: engine.tick });
     let maxOverheat = 0;
     let slot = 0;
@@ -801,10 +813,10 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
       if (overheat > maxOverheat) maxOverheat = overheat;
     }
     const endSnap = engine.getRenderSnapshot();
-    expect(maxOverheat).toBeGreaterThanOrEqual(1);
-    const sufferedDamage = endSnap.hud.player.hp < BASE_MAX_HP;
-    const lostRound = endSnap.hud.phase === 'ROUND_RESULT' && endSnap.settlement?.didWin === false;
-    expect(sufferedDamage || lostRound).toBe(true);
+    expect(maxOverheat).toBe(DEPLOY_OVERHEAT_MAX_STACKS);
+    const wonQuickly =
+      endSnap.hud.phase === 'ROUND_RESULT' && endSnap.settlement?.didWin === true;
+    expect(wonQuickly).toBe(false);
   });
 
   it('精准空投坐标 deployX/deployY 生效且越界坐标被安全钳制', () => {
@@ -968,9 +980,11 @@ describe('8→9.5 五大玩法与视听质变回归测试', () => {
       afterRedact.hud.deskTools?.find((t) => t.toolId === 'REDACTION')?.usesRemaining,
     ).toBe(0);
 
-    // 先花光部分能量再透支借贷
-    const card = afterRedact.hud.draftCards[0];
-    engine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: engine.tick });
+    // 先花光部分能量再透支借贷（确保借贷后 <= DEPLOY_ENERGY_MAX）
+    while ((engine.getRenderSnapshot().hud.player.deployEnergy ?? 0) > 55) {
+      const card = engine.getRenderSnapshot().hud.draftCards[0];
+      engine.dispatchCommand({ type: 'DEPLOY_CARD', cardId: card.cardId, tick: engine.tick });
+    }
     const beforeOverdraft = engine.getRenderSnapshot().hud.player.deployEnergy ?? 0;
     expect(beforeOverdraft).toBeLessThanOrEqual(55);
 

@@ -104,14 +104,14 @@ export class InviteLobbyPanel {
     this.options = options;
     this.element = createEl(
       'div',
-      `position:absolute;inset:0;display:none;flex-direction:column;gap:8px;box-sizing:border-box;padding:12px 12px 14px;background:radial-gradient(circle at 50% 10%,rgba(44,24,78,0.98) 0%,rgba(12,9,26,0.99) 62%,rgba(6,5,14,0.99) 100%);font-family:${PIXEL_FONT_FAMILY};color:${C.text};pointer-events:auto;z-index:75;overflow:auto;`,
+      `position:absolute;inset:0;display:none;flex-direction:column;gap:10px;box-sizing:border-box;padding:12px 12px 14px;background:radial-gradient(circle at 50% 10%,#2c184e 0%,#0c091a 62%,#06050e 100%);font-family:${PIXEL_FONT_FAMILY};color:${C.text};pointer-events:auto;z-index:75;overflow-y:auto;`,
     );
     this.element.className = 'invite-lobby-panel';
 
     // 顶栏
     const header = createEl(
       'div',
-      `display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:7px;border-bottom:1.5px solid ${C.goldDim};`,
+      `flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:7px;border-bottom:1.5px solid ${C.goldDim};`,
     );
     const title = createEl(
       'div',
@@ -120,19 +120,22 @@ export class InviteLobbyPanel {
     );
     const closeBtn = createEl(
       'button',
-      `padding:4px 9px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:#ffd0d8;font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;`,
+      `min-height:36px;min-width:60px;padding:4px 9px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:#ffd0d8;font-family:inherit;font-size:10.5px;font-weight:700;cursor:pointer;`,
       '✕ 关闭',
     );
     closeBtn.type = 'button';
-    closeBtn.addEventListener('click', () => this.options.onClose());
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.options.onClose();
+    });
     header.append(title, closeBtn);
 
     // 昵称输入
-    const nickRow = createEl('div', 'display:flex;align-items:center;gap:6px;');
-    nickRow.append(createEl('span', `font-size:10px;color:${C.cyan};flex:none;`, '我的昵称'));
+    const nickRow = createEl('div', 'flex:none;display:flex;align-items:center;gap:6px;');
+    nickRow.append(createEl('span', `font-size:10.5px;color:${C.cyan};flex:none;`, '我的昵称'));
     this.nicknameInput = createEl(
       'input',
-      `flex:1;min-width:0;padding:5px 7px;background:${C.bgDeep};border:1.5px solid ${C.cyanDim};color:${C.text};font-family:inherit;font-size:11px;outline:none;`,
+      `flex:1;min-width:0;min-height:36px;padding:5px 8px;background:${C.bgDeep};border:1.5px solid ${C.cyanDim};color:${C.text};font-family:inherit;font-size:11.5px;outline:none;`,
     );
     this.nicknameInput.type = 'text';
     this.nicknameInput.maxLength = 12;
@@ -140,11 +143,11 @@ export class InviteLobbyPanel {
     nickRow.append(this.nicknameInput);
 
     // 3 种连接方式页签
-    const tabRow = createEl('div', 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;');
+    const tabRow = createEl('div', 'flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;');
     for (const tab of MODE_TABS) {
       const btn = createEl(
         'button',
-        `padding:6px 4px;border:1.5px solid ${C.purpleDim};background:${C.bgPanel};color:${C.textDim};font-family:inherit;font-size:9.5px;font-weight:700;cursor:pointer;white-space:nowrap;`,
+        `min-height:40px;padding:6px 4px;border:1.5px solid ${C.purpleDim};background:${C.bgPanel};color:${C.textDim};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;`,
         tab.label,
       );
       btn.type = 'button';
@@ -158,28 +161,32 @@ export class InviteLobbyPanel {
 
     this.modeHintEl = createEl(
       'div',
-      `padding:5px 7px;background:rgba(11,10,24,0.92);border:1px solid ${C.cyanDim};font-size:9px;line-height:1.4;color:${C.textDim};`,
+      `flex:none;padding:6px 8px;background:rgba(11,10,24,0.92);border:1px solid ${C.cyanDim};font-size:9.5px;line-height:1.45;color:${C.textDim};`,
       MODE_TABS[0].hint,
     );
 
     // 云中继 WSS 地址（仅 WS_RELAY 显示）
-    this.relayWrapEl = createEl('div', 'display:none;flex-direction:column;gap:3px;');
+    this.relayWrapEl = createEl('div', 'flex:none;display:none;flex-direction:column;gap:3px;');
     this.relayWrapEl.append(
-      createEl('span', `font-size:9px;color:${C.gold};`, '中继服务器地址（留空则连接当前站点同源）'),
+      createEl('span', `font-size:9.5px;color:${C.gold};`, '中继服务器地址（留空则连接当前站点同源）'),
     );
     this.relayInput = createEl(
       'input',
-      `padding:5px 7px;background:${C.bgDeep};border:1px solid ${C.goldDim};color:${C.text};font-family:inherit;font-size:10px;`,
+      `min-height:36px;padding:5px 7px;background:${C.bgDeep};border:1px solid ${C.goldDim};color:${C.text};font-family:inherit;font-size:10.5px;`,
     );
     this.relayInput.type = 'text';
     this.relayInput.placeholder = '例如 wss://your-worker.workers.dev';
     this.relayWrapEl.append(this.relayInput);
 
-    // === 空闲视图：创建房间 / 凭邀请码加入 ===
-    this.idleBoxEl = createEl('div', 'display:flex;flex-direction:column;gap:8px;');
+    // === 空闲视图：撑满竖屏框（上部建房/加房 + 中下部联机规则与安全说明） ===
+    this.idleBoxEl = createEl(
+      'div',
+      'flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:10px;',
+    );
+    const idleTopGroup = createEl('div', 'display:flex;flex-direction:column;gap:10px;');
     const createBtn = createEl(
       'button',
-      `width:100%;padding:10px 8px;border:2px solid ${C.gold};background:linear-gradient(90deg,#59152b,#8a1d3d,#59152b);color:${C.gold};font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 0 14px rgba(255,209,102,0.22);letter-spacing:0.6px;`,
+      `width:100%;min-height:46px;padding:10px 8px;border:2px solid ${C.gold};background:linear-gradient(90deg,#59152b,#8a1d3d,#59152b);color:${C.gold};font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:0 0 14px rgba(255,209,102,0.22);letter-spacing:0.6px;`,
       '＋ 创建邀请房（生成专属邀请码）',
     );
     createBtn.type = 'button';
@@ -193,21 +200,21 @@ export class InviteLobbyPanel {
 
     const joinCard = createEl(
       'div',
-      `display:flex;flex-direction:column;gap:6px;padding:8px;background:rgba(16,13,34,0.94);border:1.5px solid ${C.cyanDim};`,
+      `display:flex;flex-direction:column;gap:8px;padding:11px;background:rgba(16,13,34,0.94);border:1.5px solid ${C.cyanDim};`,
     );
-    joinCard.append(createEl('div', `font-size:10px;font-weight:700;color:${C.cyan};`, '凭邀请加入好友房间'));
+    joinCard.append(createEl('div', `font-size:11px;font-weight:700;color:${C.cyan};`, '凭邀请加入好友房间'));
     const codeRow = createEl('div', 'display:flex;gap:6px;');
     this.codeRowEl = codeRow;
     this.inviteInput = createEl(
       'input',
-      `flex:1;min-width:0;padding:6px 8px;background:${C.bgDeep};border:1.5px solid ${C.cyan};color:${C.gold};font-family:inherit;font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase;text-align:center;`,
+      `flex:1;min-width:0;min-height:42px;padding:6px 8px;background:${C.bgDeep};border:1.5px solid ${C.cyan};color:${C.gold};font-family:inherit;font-size:14px;font-weight:700;letter-spacing:2px;text-transform:uppercase;text-align:center;`,
     );
     this.inviteInput.type = 'text';
     this.inviteInput.maxLength = 8;
     this.inviteInput.placeholder = '输入邀请码';
     const joinBtn = createEl(
       'button',
-      `padding:6px 12px;border:1.5px solid ${C.cyan};background:#122b3f;color:${C.cyan};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;`,
+      `min-height:42px;padding:6px 14px;border:1.5px solid ${C.cyan};background:#122b3f;color:${C.cyan};font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;`,
       '加入房间',
     );
     joinBtn.type = 'button';
@@ -247,13 +254,36 @@ export class InviteLobbyPanel {
     this.p2pGuestInputWrap.append(this.p2pOfferJoinInput, joinP2pBtn);
     joinCard.append(this.p2pGuestInputWrap);
 
-    this.idleBoxEl.append(createBtn, joinCard);
+    idleTopGroup.append(createBtn, joinCard);
+
+    // 联机规则与连接指南卡片（优雅填充 9:16 竖屏中下部空间）
+    const guideCard = createEl(
+      'div',
+      `flex:1 1 auto;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:14px 12px;background:linear-gradient(180deg,rgba(24,16,44,0.92) 0%,rgba(12,9,26,0.94) 100%);border:1.5px solid ${C.purpleDim};box-shadow:inset 0 0 0 1px rgba(98,230,216,0.14);`,
+    );
+    guideCard.append(
+      createEl('div', `font-size:11px;font-weight:700;color:${C.gold};letter-spacing:0.6px;`, '▌ 邀请制 1v1 联机规则速览'),
+      createEl('div', `font-size:10px;line-height:1.55;color:${C.textDim};`, '· 公平镜像战场：双方各自 1000 血量基地、对称视角实时派兵对推。\n· 严格帧同步：仅交换双方操作指令，保证每一发反制、夺舍与弹道结果完全一致。\n· 断线保护：若对手意外掉线，对局会立即暂停并提示，绝不会静默退化成单人局。\n· 房主可随时发起重开，无需重新输入邀请码。'),
+      createEl('div', `font-size:10px;font-weight:700;color:${C.cyan};letter-spacing:0.5px;padding-top:6px;border-top:1px solid rgba(98,230,216,0.2);`, '▌ 三种连接方式对比'),
+      createEl('div', `font-size:9.5px;line-height:1.55;color:${C.textDim};`, '⚡ 同机双开：同浏览器打开两个标签页即可零延迟测试。\n☁ 云中继房：生成 6 位邀请码或链接，跨网络直接开战。\n🔗 无服务器 P2P：复制粘贴邀请口令与回执，不依赖中继服务。'),
+    );
+
+    const idleFooter = createEl(
+      'div',
+      `flex:none;padding:7px 9px;background:rgba(11,10,24,0.9);border:1px solid rgba(255,209,102,0.28);font-size:9.5px;line-height:1.4;color:${C.textMuted};text-align:center;`,
+      '提示：房间采用邀请制，仅限持有邀请码/链接的 2 名玩家入座。',
+    );
+
+    this.idleBoxEl.append(idleTopGroup, guideCard, idleFooter);
 
     // === 房间内视图 ===
-    this.activeBoxEl = createEl('div', 'display:none;flex-direction:column;gap:8px;');
+    this.activeBoxEl = createEl(
+      'div',
+      'flex:1 1 0;min-height:0;display:none;flex-direction:column;gap:10px;',
+    );
     const codeCard = createEl(
       'div',
-      `padding:9px;text-align:center;background:linear-gradient(180deg,#231538,#110c22);border:1.5px solid ${C.gold};box-shadow:inset 0 1px 0 rgba(255,255,255,0.16);`,
+      `flex:none;padding:12px 10px;text-align:center;background:linear-gradient(180deg,#231538,#110c22);border:1.5px solid ${C.gold};box-shadow:inset 0 1px 0 rgba(255,255,255,0.16);`,
     );
     codeCard.append(createEl('div', `font-size:9px;color:${C.textDim};`, '本房专属邀请码（仅受邀两人可入）'));
     this.codeDisplayEl = createEl(
@@ -287,15 +317,15 @@ export class InviteLobbyPanel {
     });
     codeCard.append(this.codeDisplayEl, this.copyLinkBtn);
 
-    const seatsRow = createEl('div', 'display:grid;grid-template-columns:1fr 1fr;gap:6px;');
+    const seatsRow = createEl('div', 'flex:none;display:grid;grid-template-columns:1fr 1fr;gap:8px;');
     this.hostSeatEl = createEl(
       'div',
-      `padding:7px;background:${C.bgPanel};border:1.5px solid ${C.cyan};font-size:10px;line-height:1.45;`,
+      `min-height:76px;padding:10px 8px;display:flex;align-items:center;background:${C.bgPanel};border:1.5px solid ${C.cyan};font-size:10.5px;line-height:1.55;white-space:pre-line;`,
       '',
     );
     this.guestSeatEl = createEl(
       'div',
-      `padding:7px;background:${C.bgPanel};border:1.5px solid ${C.crimson};font-size:10px;line-height:1.45;`,
+      `min-height:76px;padding:10px 8px;display:flex;align-items:center;background:${C.bgPanel};border:1.5px solid ${C.crimson};font-size:10.5px;line-height:1.55;white-space:pre-line;`,
       '',
     );
     seatsRow.append(this.hostSeatEl, this.guestSeatEl);
@@ -342,10 +372,10 @@ export class InviteLobbyPanel {
     this.p2pAnswerOutEl.readOnly = true;
     this.p2pGuestAnswerBoxEl.append(this.p2pAnswerOutEl);
 
-    const actionRow = createEl('div', 'display:flex;gap:6px;');
+    const actionRow = createEl('div', 'margin-top:auto;display:flex;gap:8px;');
     this.readyBtn = createEl(
       'button',
-      `flex:1;padding:8px 6px;border:1.5px solid ${C.cyan};background:#122b3f;color:${C.cyan};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;`,
+      `flex:1;min-height:44px;padding:8px 6px;border:1.5px solid ${C.cyan};background:#122b3f;color:${C.cyan};font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;`,
       '✔ 准备 / 取消准备',
     );
     this.readyBtn.type = 'button';
@@ -353,7 +383,7 @@ export class InviteLobbyPanel {
 
     this.startBtn = createEl(
       'button',
-      `flex:1.2;padding:8px 6px;border:2px solid ${C.gold};background:linear-gradient(90deg,#59152b,#8a1d3d);color:${C.gold};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;`,
+      `flex:1.2;min-height:44px;padding:8px 6px;border:2px solid ${C.gold};background:linear-gradient(90deg,#59152b,#8a1d3d);color:${C.gold};font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;`,
       '⚔ 开始联机对战',
     );
     this.startBtn.type = 'button';
@@ -362,7 +392,7 @@ export class InviteLobbyPanel {
 
     const leaveBtn = createEl(
       'button',
-      `width:100%;padding:6px;border:1px solid ${C.crimson};background:${C.bgDeep};color:#ff9bb0;font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;`,
+      `flex:none;width:100%;min-height:38px;padding:7px;border:1px solid ${C.crimson};background:${C.bgDeep};color:#ff9bb0;font-family:inherit;font-size:10.5px;font-weight:700;cursor:pointer;`,
       '退出当前邀请房',
     );
     leaveBtn.type = 'button';

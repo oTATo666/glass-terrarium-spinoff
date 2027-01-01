@@ -39,7 +39,7 @@ export class DeathGalleryPanel {
 
     const header = createEl(
       'div',
-      `display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1.5px solid ${C.crimsonDim};`,
+      `flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1.5px solid ${C.crimsonDim};`,
     );
     const title = createEl(
       'div',
@@ -48,48 +48,55 @@ export class DeathGalleryPanel {
     );
     const closeBtn = createEl(
       'button',
-      `padding:5px 10px;border:1.5px solid ${C.cyan};background:${C.bgPanel};color:${C.cyan};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
+      `flex:none;min-height:36px;min-width:56px;padding:5px 10px;border:1.5px solid ${C.cyan};background:${C.bgPanel};color:${C.cyan};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
       '关闭',
     );
     closeBtn.type = 'button';
     closeBtn.setAttribute('data-meta-action', 'CLOSE_META_PANEL');
-    closeBtn.addEventListener('click', () => this.onCommand({ type: 'CLOSE_META_PANEL' }));
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.onCommand({ type: 'CLOSE_META_PANEL' });
+    });
     header.append(title, closeBtn);
 
     this.deathsEl = createEl(
       'div',
-      `margin-top:7px;font-size:11px;font-weight:700;color:${C.gold};letter-spacing:0.5px;`,
+      `flex:none;margin-top:7px;font-size:11px;font-weight:700;color:${C.gold};letter-spacing:0.5px;`,
       '累计离谱死亡：0 次',
+    );
+
+    const scrollBodyEl = createEl(
+      'div',
+      `margin-top:8px;flex:1 1 0;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:2px 4px 18px 0;overscroll-behavior:contain;`,
     );
 
     const exhibitTitle = createEl(
       'div',
-      `margin-top:9px;font-size:11px;font-weight:700;color:${C.purple};letter-spacing:0.5px;`,
+      `font-size:11px;font-weight:700;color:${C.purple};letter-spacing:0.5px;`,
       '晴天娃娃徽章墙',
     );
     this.exhibitWallEl = createEl(
       'div',
-      `margin-top:6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:7px;max-height:42%;overflow:auto;padding-right:2px;align-content:start;`,
+      `display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:7px;align-content:start;`,
     );
 
     this.fragmentCountEl = createEl(
       'div',
-      `margin-top:9px;font-size:11px;font-weight:700;color:${C.cyan};letter-spacing:0.5px;`,
+      `margin-top:4px;font-size:11px;font-weight:700;color:${C.cyan};letter-spacing:0.5px;`,
       '废案碎片墙',
     );
     this.fragmentWallEl = createEl(
       'div',
-      `margin-top:6px;flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px;`,
+      `display:flex;flex-direction:column;gap:6px;`,
     );
 
-    this.element.append(
-      header,
-      this.deathsEl,
+    scrollBodyEl.append(
       exhibitTitle,
       this.exhibitWallEl,
       this.fragmentCountEl,
       this.fragmentWallEl,
     );
+    this.element.append(header, this.deathsEl, scrollBodyEl);
   }
 
   /** 渲染陈列室视图模型（tick 参数兼容统一渲染签名） */

@@ -234,7 +234,7 @@ export class ScamOverlayRenderer {
   private createAnnounceEntry(scam: FakeAnnouncementEvent): AnnounceEntry {
     const root = createEl(
       'div',
-      `position:absolute;left:50%;top:142px;transform:translateX(-50%);width:92%;max-width:92%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:3px;background:linear-gradient(90deg,rgba(48,12,30,0.96) 0%,rgba(22,16,46,0.96) 100%);border:1.5px solid ${C.crimson};color:#ffe3cf;font-size:10px;font-weight:700;pointer-events:auto;box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),inset 0 0 0 1px rgba(255,209,102,0.28),0 4px 12px rgba(0,0,0,0.7);z-index:35;`,
+      `position:absolute;left:50%;top:164px;transform:translateX(-50%);width:92%;max-width:92%;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:3px;background:linear-gradient(90deg,rgba(48,12,30,0.96) 0%,rgba(22,16,46,0.96) 100%);border:1.5px solid ${C.crimson};color:#ffe3cf;font-size:10px;font-weight:700;pointer-events:auto;box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),inset 0 0 0 1px rgba(255,209,102,0.28),0 4px 12px rgba(0,0,0,0.7);z-index:35;`,
     );
     root.className = 'scam-fake-announce';
     const badgeEl = createEl(

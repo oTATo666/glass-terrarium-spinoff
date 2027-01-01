@@ -93,7 +93,7 @@ export const SYSTEM_CONFIGS: readonly SystemConfig[] = [
       evilDamageBps: 3000,
     },
     flavorText: '善恶人格每 5 秒按表切换，奶队友还是炸队友全看当前脸色。',
-    triggerHint: '友军阵亡或周期 tick 时触发，按当前善恶面生效回血或爆炸。',
+    triggerHint: '友军阵亡或每 5 秒切换时触发，按当前善恶面生效回血或爆炸。',
   },
   {
     id: 'S07',

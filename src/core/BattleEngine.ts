@@ -196,39 +196,39 @@ const C04_TAUNT_MIN_POWER = 400;
 const SIEGE_WAVES: readonly SiegeWaveDef[] = [
   {
     title: '⚠️ 第 1 波 · 阴间围城压境',
-    subtitle: '堵门怪×6 · 复活甲×7 · 鹅群×7 · 泥头车×2',
+    subtitle: '堵门怪×3 · 复活甲×4 · 鹅群×4 · 泥头车×1',
     counterHint: '推荐反制：维度保安(碎鹅) · 时间猫(断复活) · 夺舍史莱姆(反水泥头车)',
     previewEntries: [
-      { unitId: 'D02', spriteId: 'D02', name: '堵门怪', count: 6 },
-      { unitId: 'B01', spriteId: 'B01', name: '复活甲', count: 7 },
-      { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 7 },
-      { unitId: 'D01', spriteId: 'D01', name: '泥头车', count: 2 },
+      { unitId: 'D02', spriteId: 'D02', name: '堵门怪', count: 3 },
+      { unitId: 'B01', spriteId: 'B01', name: '复活甲', count: 4 },
+      { unitId: 'C03', spriteId: 'C03', name: '薛定谔鹅', count: 4 },
+      { unitId: 'D01', spriteId: 'D01', name: '泥头车', count: 1 },
     ],
     guaranteedCounters: ['A05', 'B04', 'C04'],
     subWaves: [
       {
         delayTicks: 0,
         spawns: [
-          { unitId: 'D02', count: 3 },
-          { unitId: 'B01', count: 4 },
+          { unitId: 'D02', count: 2 },
+          { unitId: 'B01', count: 2 },
         ],
         announceText: '敌军先锋裂隙降临！',
       },
       {
-        delayTicks: 80,
+        delayTicks: 110,
         spawns: [
-          { unitId: 'C03', count: 7 },
-          { unitId: 'B01', count: 3 },
+          { unitId: 'C03', count: 4 },
+          { unitId: 'B01', count: 2 },
         ],
         announceText: '⚠️ 鹅群与复活甲人海压上！',
       },
       {
-        delayTicks: 180,
+        delayTicks: 240,
         spawns: [
-          { unitId: 'D02', count: 3 },
-          { unitId: 'D01', count: 2 },
+          { unitId: 'D02', count: 1 },
+          { unitId: 'D01', count: 1 },
         ],
-        announceText: '⚠️ 双老实泥头车进场冲锋！',
+        announceText: '⚠️ 老实泥头车进场冲锋！',
       },
     ],
     emergencyReinforcements: [
@@ -238,8 +238,8 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
         maxEnemyBaseHp: 820,
         maxPlayerPushY: 5400,
         spawns: [
-          { unitId: 'D02', count: 2 },
-          { unitId: 'C03', count: 4 },
+          { unitId: 'D02', count: 1 },
+          { unitId: 'C03', count: 3 },
           { unitId: 'D01', count: 1 },
         ],
         announceText: '⚠️ 敌军紧急增援！泥头车+鹅群反扑！',
@@ -249,9 +249,9 @@ const SIEGE_WAVES: readonly SiegeWaveDef[] = [
         minPlayerUnits: 9,
         maxEnemyBaseHp: 620,
         spawns: [
-          { unitId: 'B01', count: 4 },
-          { unitId: 'D02', count: 2 },
-          { unitId: 'C03', count: 4 },
+          { unitId: 'B01', count: 3 },
+          { unitId: 'D02', count: 1 },
+          { unitId: 'C03', count: 2 },
         ],
         announceText: '⚠️ 第二波高压增援空降！',
       },
@@ -1689,6 +1689,7 @@ export class BattleEngine {
         this.bossChapterBannerUntilTick = 0;
         this.screenShakeUntilTick = 0;
         this.resetTacticalRoundState();
+        this.resetRoundBaseState();
         this.scamController.clearAll();
         this.scamController.resetRoundCounter();
         this.clearBattlefield(false);
@@ -2159,11 +2160,21 @@ export class BattleEngine {
     };
   }
 
+  private resetRoundBaseState(): void {
+    this.playerBaseHp = BASE_MAX_HP;
+    this.enemyBaseHp = BASE_MAX_HP;
+    this.playerEmergencyPulseReady = true;
+    this.enemyEmergencyPulseReady = true;
+    this.playerPulseFlashTicks = 0;
+    this.enemyPulseFlashTicks = 0;
+  }
+
   private enterPrepPhase(): void {
     this.phase = 'PREP';
     this.scamController.resetRoundCounter();
     this.scamController.removeByType('UI_HIDDEN_AVATAR');
     this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
+    this.resetRoundBaseState();
     this.playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
     this.enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
     this.playerEnergyRegenAcc = 0;
@@ -2343,6 +2354,7 @@ export class BattleEngine {
     this.scamController.resetRoundCounter();
     this.scamController.removeByType('UI_HIDDEN_AVATAR');
     this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
+    this.resetRoundBaseState();
     this.draftDeadlineTick = this.currentTick + DRAFT_DURATION_TICKS;
     this.runSystemsForPhase('PRE_DRAFT');
     this.refreshDraftCards();
@@ -2407,16 +2419,11 @@ export class BattleEngine {
     this.phase = 'COMBAT';
     this.combatStartTick = this.currentTick;
     this.unitDamageStats.clear();
-    this.playerBaseHp = BASE_MAX_HP;
-    this.enemyBaseHp = BASE_MAX_HP;
+    this.resetRoundBaseState();
     this.playerDeployEnergy = DEPLOY_ENERGY_INITIAL;
     this.enemyDeployEnergy = DEPLOY_ENERGY_INITIAL;
     this.playerEnergyRegenAcc = 0;
     this.enemyEnergyRegenAcc = 0;
-    this.playerEmergencyPulseReady = true;
-    this.enemyEmergencyPulseReady = true;
-    this.playerPulseFlashTicks = 0;
-    this.enemyPulseFlashTicks = 0;
     this.playerReviveBlockedThisRound = false;
     this.playerBoostedUnitIdThisRound = null;
     this.sleptUnitIdsThisRound = new Set(this.pendingSleepUnitIdsNextRound);
@@ -2907,6 +2914,7 @@ export class BattleEngine {
     const playerPower = playerUnits.reduce((sum, u) => sum + u.powerScore, 0);
     const enemyPower = enemyUnits.reduce((sum, u) => sum + u.powerScore, 0);
 
+    const triggeredScamCount = this.scamController.getTriggeredCount();
     const prosperityResult = updateProsperity(this.playerProsperity, {
       round: this.round,
       didWin,
@@ -2914,7 +2922,7 @@ export class BattleEngine {
       enemyPower,
       survivingUnits: playerUnits.reduce((s, u) => s + u.stackCount, 0),
       enemySurvivingUnits: enemyUnits.reduce((s, u) => s + u.stackCount, 0),
-      triggeredUIScamCount: this.scamController.getTriggeredCount(),
+      triggeredUIScamCount: triggeredScamCount,
     });
     this.playerProsperity = prosperityResult.nextState;
     if (prosperityResult.sanctionTriggered !== 'NONE') {
@@ -2958,15 +2966,20 @@ export class BattleEngine {
       prosperityDelta: prosperityResult.delta,
       sanctionLabel: SANCTION_LABELS[prosperityResult.sanctionTriggered],
       traitorLabel:
-        this.scamController.getTriggeredCount() >= 2 ? '本局整活内鬼' : null,
+        triggeredScamCount >= 2 ? '本局整活内鬼' : null,
       offeredSystemIds,
       exhibitTitle: exhibit ? exhibit.title : null,
     };
 
-    // 无论胜负，回合结算时强制清空残留 Boss 及相关 UI 诈骗引用，防止跨回合阻碍下一波 Boss 刷新
+    // 结算瞬间清理视觉混淆型诈骗，确保背景 HUD 真实血量与结算弹窗完全一致
+    this.scamController.removeByType('HP_BAR_SWAP');
+    this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
+    this.scamController.removeByType('UI_HIDDEN_AVATAR');
+    this.scamController.removeByType('FAKE_AD_POPUP');
+    this.scamController.removeByType('UNILATERAL_SPEED_UP');
+
+    // 无论胜负，回合结算时强制清空残留 Boss 引用，防止跨回合阻碍下一波 Boss 刷新
     if (this.activeBoss) {
-      this.scamController.removeByType('UI_HIDDEN_AVATAR');
-      this.scamController.removeByType('FAKE_EMPTY_BOSS_HP');
       this.activeBoss = null;
     }
   }

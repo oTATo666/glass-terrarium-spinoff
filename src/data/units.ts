@@ -34,7 +34,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['ANTI_MOVING', 'RANGED'],
     mechanismSummary:
-      '只锁定正在移动的敌人并打出 240% 暴击伤害（params.movingCritBps = 24000）与小范围溅射（splashRadius = 700, splashRatioBps = 6500）；击杀或溅射 3+ 目标时触发反制横幅；对原地站桩单位完全无视。',
+      '只锁定正在移动的敌人并打出 240% 暴击与小范围溅射（65% 伤害）；击杀或溅射多名目标时触发反制横幅；对原地站桩单位完全无视。',
     counterSummary: '远程站桩炮台白嫖；用站桩前排与远程输出规避其锁定。',
     params: {
       movingCritBps: 24000,
@@ -68,7 +68,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['REFLECT', 'MELEE'],
     mechanismSummary:
-      '反弹 135%（params.reflectBps = 13500）的直接伤害为真实伤害给攻击者；派生反伤事件传播深度固定为 1，严防无限反伤；被 POLLUTED 污染时反伤失效。',
+      '反弹 135% 的直接伤害为真实伤害给攻击者；反伤不会无限连锁；处于「污染」状态时反伤失效。',
     counterSummary: '用积水/中毒/减速污染镜面即可破反伤。',
     params: {
       reflectBps: 13500,
@@ -101,7 +101,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['REVIVE', 'MELEE'],
     mechanismSummary:
-      '首次死亡进入 3 秒（params.reviveTicks = 60 ticks）「复活读条」并阻止死亡；读条不被打断则满血起立，整条命只触发一次；只读区/只读状态/存在抹除下无法复活。',
+      '首次死亡进入 3 秒「复活读条」并阻止死亡；读条不被打断则满血起立，整条命只触发一次；处于「只读」状态或被存在抹除时无法复活。',
     counterSummary: '时间猫回拨或清完周围单位打断；只读区与存在抹除可直接阻止复活。',
     params: {
       reviveTicks: 60,
@@ -134,7 +134,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['PUDDLE_ZONE', 'MELEE'],
     mechanismSummary:
-      '落地立即铺水，此后每 28 ticks 在脚下留下 PUDDLE 积水区（半径 1200）；身处己方积水区获得 BUFF_HASTE，并对任意己方积水区内敌人施加 SLOWED 与 POLLUTED（首次破除敌方镜面反伤时触发反制横幅）。',
+      '落地立即铺水，此后每 1.4 秒在脚下留下一片积水区；身处己方积水区获得「加速」，并对积水区内敌人施加「减速」与「污染」（首次破除敌方镜面反伤时触发反制横幅）。',
     counterSummary: '开局快速击杀不让铺水；干燥区极脆，远离积水区作战。',
     params: {
       puddleIntervalTicks: 28,
@@ -171,7 +171,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['HP_LOCK', 'MELEE'],
     mechanismSummary:
-      '纯血厚攻高撞飞前排；首次受到致死伤害时把血量锁在 1 并施加 HP_LOCKED 2 秒（40 ticks），同时召唤 2 只 D01_MINION；2 秒内清光存活小怪可提前破锁血。',
+      '纯血厚攻高撞飞前排；首次受到致死伤害时把血量锁在 1 并进入 2 秒「锁血」，同时召唤 2 只泥头小车仔；2 秒内清光存活小怪可提前破锁血。',
     counterSummary: 'AOE 清小怪破锁血，或用夺舍史莱姆策反。',
     params: {
       hpLockTicks: 40,
@@ -205,7 +205,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
     },
     tags: ['GATE_CAMP', 'MELEE'],
     mechanismSummary:
-      '落地 0 秒直接空降敌方出生点附近，自带 1.5 秒（30 ticks）INVINCIBLE 无敌，强迫对手在家门口接团。',
+      '落地瞬间空降敌方出生点附近，自带 1.5 秒「无敌」，强迫对手在家门口接团。',
     counterSummary: '越界处刑官 A06 天克；用范围伤害或控制拖过无敌窗口。',
     params: {
       invincibleTicks: 30,
@@ -274,7 +274,7 @@ export const PHASE1_UNITS: readonly UnitConfig[] = [
       collisionRadius: 200,
     },
     tags: ['TIME_REWIND'],
-    mechanismSummary: '不主动攻击；落地立刻脉冲，此后每 3 秒回拨大范围（半径 2600）2 秒时间，直接抹除处于复活读条（REVIVING）中的敌人并还原被夺舍单位。',
+    mechanismSummary: '不主动攻击；落地立刻脉冲，此后每 3 秒回拨大范围时间 2 秒，直接抹除处于「复活读条」中的敌人并还原被夺舍单位。',
     counterSummary: '范围 AOE 顺带清理。',
     params: {
       rewindIntervalTicks: 60,
@@ -451,7 +451,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['ANTI_SYSTEM', 'MELEE'],
     mechanismSummary:
-      '对手每激活 1 个残缺系统、目标身上每挂 1 层状态，撕咬倍率就叠加 25%（params.bonusPerStackBps = 2500），并打出带 CRITICAL 标记的直伤。',
+      '对手每激活 1 个残缺系统、目标身上每挂 1 层状态，撕咬伤害就叠加 25%，并打出暴击直伤。',
     counterSummary: '少带残缺系统，或优先用高维点杀切掉猎犬。',
     params: {
       bonusPerStackBps: 2500,
@@ -484,7 +484,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['SILENCE_FIELD', 'RANGED'],
     mechanismSummary:
-      '落地与周期性展开半径 1800 的 SILENCE 静音区，区内敌方被施加 2 秒（40 ticks）SILENCED，只能平 A 无法触发主动技能。',
+      '落地与周期性展开大范围「静音区」，区内敌方被施加 2 秒「静音」，只能普攻无法触发主动技能。',
     counterSummary: '远程点杀或纯数值硬撞，别把主阵容摆在静音区里。',
     params: {
       silenceRadius: 1800,
@@ -519,7 +519,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['ANTI_GATE_CAMP', 'MELEE'],
     mechanismSummary:
-      '周期性扫描深入己方半场（我方 y ≥ 65% 战场高度 / 敌方 y ≤ 35%）的非 Boss 敌人，冷却结束瞬移突进处以巨额 DIRECT + TRUE_DAMAGE 处刑。',
+      '周期性扫描深入己方半场的非 Boss 敌人，冷却结束瞬移突进处以巨额真实伤害处刑。',
     counterSummary: '阵地战稳步推进，别让高费单位孤军深入其半场。',
     params: {
       executeDamage: 320,
@@ -554,7 +554,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['SAVE_LOAD', 'REVIVE', 'MELEE'],
     mechanismSummary:
-      '死亡时原地读档满血复活（params.maxReviveCount = 3，最多 3 次），每次复活永久叠加一层 BUFF_HASTE 攻速与移速加成；只读区/只读状态/存在抹除可阻断读档。',
+      '死亡时原地读档满血复活（最多 3 次），每次复活永久叠加一层「加速」加成；在「只读区」内或被存在抹除时无法读档。',
     counterSummary: '挂因果债让其读档暴毙，或用读档怀表只读区封死复活。',
     params: {
       maxReviveCount: 3,
@@ -587,7 +587,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['CAUSAL_DEBT', 'RANGED'],
     mechanismSummary:
-      '每次普攻给目标挂上 150%（params.debtValueBps = 15000）因果债账单，持续 6 秒（120 ticks）；目标一旦复活或读档立刻按账单倍率结算生前伤害。',
+      '每次普攻给目标挂上 150% 因果债账单，持续 6 秒；目标一旦复活或读档立刻按账单倍率结算生前伤害。',
     counterSummary: '刺客或伪人切后排，先秒债主再让复活单位上场。',
     params: {
       debtValueBps: 15000,
@@ -621,7 +621,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['DAMAGE_TRANSFER', 'MELEE'],
     mechanismSummary:
-      '落地绑定敌方战力最高且非无坐标态的单位；自身受到原始伤害时把 50%（params.transferBps = 5000）以 TRANSFERRED 子事件转移给对方（传播深度固定为 1）。',
+      '落地绑定敌方战力最高且可被锁定的单位；自身受到伤害时把 50% 转移给对方，不会二次连锁传递。',
     counterSummary: '静音仲裁者封禁绑定，或先清掉被绑定的高战力单位。',
     params: {
       transferBps: 5000,
@@ -654,7 +654,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['TRAP_BOX', 'MELEE'],
     mechanismSummary:
-      '空降在战场中线附近伪装成诱饵礼盒；首个靠近的敌人被吞噬禁锢 4 秒（80 ticks），礼盒随即吐出 2 只 D01_MINION，每条命只触发一次。',
+      '空降在战场中线附近伪装成诱饵礼盒；首个靠近的敌人被吞噬禁锢 4 秒，礼盒随即吐出 2 只泥头小车仔，每条命只触发一次。',
     counterSummary: '远程提前打破礼盒，别让前排脸探陷阱。',
     params: {
       imprisonTicks: 80,
@@ -689,7 +689,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['SNIPER', 'RANGED'],
     mechanismSummary:
-      '无视距离永远锁定敌方当前战力最高的单位，跳过前排直接打出 CONCEPT_SNIPE 概念狙击直伤，无视常规掩护。',
+      '无视距离永远锁定敌方当前战力最高的单位，跳过前排直接打出概念狙击直伤，无视常规掩护。',
     counterSummary: '用伪人或堵门怪贴脸切掉，别把高战力核心暴露在场上。',
     params: {
       snipeRatioBps: 10000,
@@ -721,7 +721,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['CAUSAL_INVERT', 'RANGED'],
     mechanismSummary:
-      '每 5 秒（100 ticks）锁定 1 名敌方战力最高且非无坐标态的主力，挂上 3 秒（60 ticks）CAUSAL_INVERTED，使其造成的伤害倒置为治疗。',
+      '每 5 秒锁定 1 名敌方战力最高且可被锁定的主力，挂上 3 秒「因果倒置」，使其造成的伤害倒置为治疗。',
     counterSummary: '集火先秒或静音封锁，别让主 C 被因果倒置。',
     params: {
       invertIntervalTicks: 100,
@@ -754,7 +754,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['BUFF_STRIP', 'MELEE'],
     mechanismSummary:
-      '前摇极长，但重锤砸中后直接清空目标 INVINCIBLE / HP_LOCKED / BUFF_HASTE / DISGUISED 与护盾，并把目标复活次数永久抬到 99，随后打出 TRUE_DAMAGE 直伤。',
+      '前摇极长，但重锤砸中后直接清空目标「无敌」「锁血」「加速」「伪装」与护盾，并永久封死其复活次数，随后打出真实伤害。',
     counterSummary: '高移速或击退打断前摇，别让锁血核心吃到重锤。',
     params: {
       hammerWindupTicks: 24,
@@ -787,7 +787,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['PHYSICAL_WALL', 'GATE_CAMP'],
     mechanismSummary:
-      '开局 0 秒将巨型西崖木门拍在敌方出生点正中，堵死出兵口 4 秒（80 ticks）并持续禁锢门口敌人；门开瞬间对周围释放一次蓄力 AOE 伤害。',
+      '开局立刻将巨型西崖木门拍在敌方出生点正中，堵死出兵口 4 秒并持续禁锢门口敌人；门开瞬间对周围释放一次蓄力范围伤害。',
     counterSummary: '空降或位移单位绕后，或在门开前撤出 AOE 范围。',
     params: {
       openTicks: 80,
@@ -823,7 +823,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
     },
     tags: ['READ_ONLY_FIELD', 'RANGED'],
     mechanismSummary:
-      '周期性维护局部 READ_ONLY 只读区并给区内单位挂 READ_ONLY（16 ticks），禁止一切回血、复活与读档，血量变动只能单向扣减。',
+      '周期性维护局部「只读区」并给区内单位挂上「只读」状态，禁止一切回血、复活与读档，血量变动只能单向扣减。',
     counterSummary: '集火拆除怀表本体，别在只读区里交复活。',
     params: {
       readOnlyRadius: 1800,
@@ -927,7 +927,7 @@ export const PHASE2_UNITS: readonly UnitConfig[] = [
       collisionRadius: 170,
     },
     tags: ['DISGUISE', 'MELEE'],
-    mechanismSummary: '开局伪装成敌方普通兵混入敌阵，前 4 秒（80 ticks）不被锁敌，随后现形背刺后排。',
+    mechanismSummary: '开局伪装成敌方普通兵混入敌阵，前 4 秒不被锁敌，随后现形背刺后排。',
     counterSummary: '用范围伤害误伤逼出原形，或高维狙击直接点名。',
     params: {
       disguiseDurationTicks: 80,

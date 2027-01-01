@@ -18,6 +18,11 @@ const debugToggle = document.getElementById('debug-toggle') as HTMLButtonElement
 const debugDrawer = document.getElementById('debug-drawer');
 
 if (canvas && hudRoot) {
+  const viteEnv = (import.meta as { readonly env?: { readonly DEV?: boolean } }).env;
+  const isDebugVisible =
+    viteEnv?.DEV === true ||
+    new URLSearchParams(window.location.search).get('debug') === '1';
+
   const platform = createWebPlatformAdapter();
   const profileStore = new MetaProfileStore(platform);
   const engine = new BattleEngine({
@@ -27,6 +32,7 @@ if (canvas && hudRoot) {
     deckUnitIds: profileStore.getState().selectedDeckUnitIds,
   });
   const renderer = new WebCanvasRenderer(canvas, hudRoot);
+  renderer.setDebugVisible(isDebugVisible);
 
   // 首次交互解锁程序化 Web Audio 音效引擎
   window.addEventListener(
@@ -38,6 +44,8 @@ if (canvas && hudRoot) {
   );
 
   let paused = false;
+  let hasActiveMatch = false;
+  let modalReturnTarget: 'TERMINAL' | 'MATCH' = 'TERMINAL';
   let lastTimestampMs: number | null = null;
   let accumulatorMs = 0;
   let heartbeatAccumMs = 0;
@@ -59,10 +67,10 @@ if (canvas && hudRoot) {
   const metaEl = document.createElement('div');
   metaEl.className = 'dbg-meta';
 
-  // 联机状态徽章（置于顶部双血条与阶段条之间的净空带，绝不压盖底部卡牌）
+  // 联机状态徽章（置于顶部阶段条与 Boss 面板之间的净空带，绝不压盖底部卡牌）
   const onlineBadgeEl = document.createElement('div');
   onlineBadgeEl.style.cssText =
-    'position:absolute;left:50%;top:142px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:2px 8px;border:1.5px solid #ffd166;background:rgba(24,14,42,0.95);color:#ffd166;font-size:9px;font-weight:700;z-index:22;pointer-events:auto;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,0.65);';
+    'position:absolute;left:50%;top:164px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:2px 8px;border:1.5px solid #ffd166;background:rgba(24,14,42,0.95);color:#ffd166;font-size:9px;font-weight:700;z-index:22;pointer-events:auto;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,0.65);';
   const onlineBadgeText = document.createElement('span');
   const onlineLeaveBtn = document.createElement('button');
   onlineLeaveBtn.type = 'button';
@@ -107,10 +115,27 @@ if (canvas && hudRoot) {
     disconnectOverlayEl.style.display = 'none';
   };
 
+  const enterMatch = (): void => {
+    hasActiveMatch = true;
+    metaShell.setMatchActive(true);
+    renderer.setBattleUiVisible(true);
+  };
+
+  const restoreModalOrigin = (): void => {
+    if (modalReturnTarget === 'TERMINAL' || (!hasActiveMatch && !onlineModeActive)) {
+      renderer.setBattleUiVisible(false);
+      metaShell.openOverlay('TERMINAL');
+    } else {
+      renderer.setBattleUiVisible(true);
+      metaShell.closeAll();
+    }
+  };
+
   const exitOnlineToSolo = (targetScenario: PlayScenarioId = 'SIEGE_NIGHTMARE'): void => {
     onlineModeActive = false;
     hideDisconnectOverlay();
     multiplayer.leaveRoom();
+    enterMatch();
     engine.startScenario(targetScenario);
     renderAndSync();
   };
@@ -190,6 +215,7 @@ if (canvas && hudRoot) {
       engine.startOnlineMatch(cfg);
       inviteLobbyOpen = false;
       inviteLobby.hide();
+      enterMatch();
       metaShell.closeAll();
       renderAndSync();
     },
@@ -254,6 +280,7 @@ if (canvas && hudRoot) {
     onClose: () => {
       inviteLobbyOpen = false;
       inviteLobby.hide();
+      restoreModalOrigin();
     },
   });
 
@@ -292,6 +319,9 @@ if (canvas && hudRoot) {
     },
     onClose: () => {
       updateModal.hide();
+      if (!inviteLobbyOpen) {
+        restoreModalOrigin();
+      }
     },
   });
 
@@ -302,6 +332,7 @@ if (canvas && hudRoot) {
         exitOnlineToSolo(scenario);
         return;
       }
+      enterMatch();
       engine.startScenario(scenario);
       renderAndSync();
     },
@@ -311,22 +342,27 @@ if (canvas && hudRoot) {
       renderAndSync();
     },
     onOpenMultiplayer: () => {
+      modalReturnTarget = 'TERMINAL';
       inviteLobbyOpen = true;
       inviteLobby.render(multiplayer.getSnapshot());
     },
     onCheckUpdate: () => {
+      modalReturnTarget = 'TERMINAL';
       void runUpdateCheck(true);
     },
   });
 
   renderer.setOpenMetaHandler((target) => {
+    const origin: 'TERMINAL' | 'MATCH' = hasActiveMatch || onlineModeActive ? 'MATCH' : 'TERMINAL';
     if (target === 'MULTIPLAYER') {
+      modalReturnTarget = origin;
       inviteLobbyOpen = true;
       inviteLobby.render(multiplayer.getSnapshot());
     } else if (target === 'UPDATE_CHECK') {
+      modalReturnTarget = origin;
       void runUpdateCheck(true);
     } else {
-      metaShell.openOverlay(target);
+      metaShell.openOverlay(target, origin);
     }
   });
 
@@ -347,11 +383,14 @@ if (canvas && hudRoot) {
 
   metaShell.mount(hudRoot);
   hudRoot.append(onlineBadgeEl, disconnectOverlayEl, inviteLobby.element, updateModal.element);
+  renderer.setBattleUiVisible(false);
+  metaShell.setMatchActive(false);
   metaShell.openOverlay('TERMINAL');
 
   // 检查是否从 ?invite=XXXXXX 分享链接进入，若是则自动打开邀请联机大厅并预填邀请码
   const urlInviteCode = readInviteCodeFromUrl(window.location.search);
   if (urlInviteCode) {
+    modalReturnTarget = 'TERMINAL';
     inviteLobby.prefillInviteCode(urlInviteCode);
     inviteLobbyOpen = true;
     inviteLobby.render(multiplayer.getSnapshot());
@@ -361,16 +400,20 @@ if (canvas && hudRoot) {
   void runUpdateCheck(false);
 
   if (debugToggle && debugDrawer) {
-    debugToggle.addEventListener('click', () => {
-      const nextHidden = !debugDrawer.hidden;
-      debugDrawer.hidden = nextHidden;
-      debugToggle.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
-      debugToggle.textContent = nextHidden ? '⚙ 调试台' : '✕ 收起';
-      if (!nextHidden) updateDebugPanel();
-    });
+    debugToggle.hidden = !isDebugVisible;
+    debugDrawer.hidden = true;
+    if (isDebugVisible) {
+      debugToggle.addEventListener('click', () => {
+        const nextHidden = !debugDrawer.hidden;
+        debugDrawer.hidden = nextHidden;
+        debugToggle.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+        debugToggle.textContent = nextHidden ? '⚙ 调试台' : '✕ 收起';
+        if (!nextHidden) updateDebugPanel();
+      });
+    }
   }
 
-  if (debugDrawer) {
+  if (debugDrawer && isDebugVisible) {
     const title = document.createElement('div');
     title.className = 'dbg-title';
     title.textContent = '调试抽屉';
@@ -405,6 +448,8 @@ if (canvas && hudRoot) {
           exitOnlineToSolo(item.id);
           return;
         }
+        enterMatch();
+        metaShell.closeAll();
         engine.startScenario(item.id);
         renderAndSync();
       });
@@ -531,6 +576,9 @@ if (canvas && hudRoot) {
     openTermBtn.className = 'dbg-btn';
     openTermBtn.textContent = '回核验终端';
     openTermBtn.addEventListener('click', () => {
+      hasActiveMatch = false;
+      metaShell.setMatchActive(false);
+      renderer.setBattleUiVisible(false);
       metaShell.openOverlay('TERMINAL');
     });
 
@@ -597,7 +645,7 @@ if (canvas && hudRoot) {
           renderer.renderVisualFrame(clampedDelta);
         }
       }
-    } else if (!paused && !metaShell.isOverlayOpen() && !inviteLobbyOpen) {
+    } else if (hasActiveMatch && !paused && !metaShell.isOverlayOpen() && !inviteLobbyOpen) {
       accumulatorMs += clampedDelta;
       let stepped = false;
       while (accumulatorMs >= TICK_MS) {

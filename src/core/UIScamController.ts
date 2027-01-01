@@ -14,8 +14,8 @@ import { QUICK_PHRASES } from '@/data';
 
 const RUNAWAY_MIN_X = 0.16;
 const RUNAWAY_MAX_X = 0.84;
-const RUNAWAY_MIN_Y = 0.56;
-const RUNAWAY_MAX_Y = 0.80;
+const RUNAWAY_MIN_Y = 0.70;
+const RUNAWAY_MAX_Y = 0.81;
 
 const RUNAWAY_MAX_DODGES = 2;
 const FAKE_AD_MAX_DODGES = 1;

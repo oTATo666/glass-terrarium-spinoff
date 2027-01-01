@@ -23,7 +23,7 @@ export const PHASE1_BOSSES: readonly BossConfig[] = [
     cosmicPenaltyRateBps: 0,
     phases: ['P1', 'P2', 'P3'],
     mechanismSummary:
-      '三阶段撤退进化战（每阶段独立 2000 血锁血，禁一套秒杀）：P1 破框吞牌并禁用上回合 MVP；打空后撤退穹顶幕间休整（返还 +30 能量并派镜面鹅群护卫）；P2 绯红双剪形态返场，触发假空血诈骗与 30 tick 红线即死封锁；P3 觉醒丝线轮盘形态返场，高频交替双角红线处刑。',
+      '三阶段撤退进化战（每阶段独立 2000 血锁血，禁一套秒杀）：P1 破框吞牌并禁用上回合 MVP；打空后撤退穹顶幕间休整（返还 +30 能量并派镜面鹅群护卫）；P2 绯红双剪形态返场，触发假空血诈骗与 1.5 秒红线即死封锁；P3 觉醒丝线轮盘形态返场，高频交替双角红线处刑。',
     counterSummary:
       '击退阶段时趁幕间快速清护卫并攒费换反制牌；识破 P2 假空血，并在 P2/P3 红线预警窗口内撤出封锁区。',
     params: {
@@ -95,7 +95,7 @@ export const PHASE2_BOSSES: readonly BossConfig[] = [
     cosmicPenaltyRateBps: 0,
     phases: ['P1', 'P2'],
     mechanismSummary:
-      'P1 枯枝挂满回档锚点，周期性从坏档里捞回已阵亡的兵种；首次打空会假死 5 秒（100 ticks）并以 50% 血再生。P2 坏档彻底迸裂，强制重抽 2 张牌并高频派锚点锁死复活坐标。',
+      'P1 枯枝挂满回档锚点，周期性从坏档里捞回已阵亡的兵种；首次打空会假死 5 秒并以 50% 血再生。P2 坏档彻底迸裂，强制重抽 2 张牌并高频派锚点锁死复活坐标。',
     counterSummary: '假死窗口内不要交爆发技能，先清掉枯枝上的锚点再压 P2 血线。',
     params: {
       falseDeathWindowTicks: 100,
@@ -149,7 +149,7 @@ export const PHASE2_BOSSES: readonly BossConfig[] = [
     cosmicPenaltyRateBps: 0,
     phases: ['P1', 'P2'],
     mechanismSummary:
-      '拥有 2 条命：第一条命被打空后织布机倒转 3 秒（60 ticks），把己方输出与冷却一起回卷重算；第二条命进入双线并行形态，同时用两条时间线夹击我方牌序。',
+      '拥有 2 条命：第一条命被打空后织布机倒转 3 秒，把己方输出与冷却一起回卷重算；第二条命进入双线并行形态，同时用两条时间线夹击我方牌序。',
     counterSummary: '别在倒转窗口里倾泻大招，预留控制打断第二条命的双线合击。',
     params: {
       lives: 2,

@@ -143,6 +143,8 @@ export class WebCanvasRenderer implements IRendererBridge {
   private latestSnapshot: RenderSnapshot | null = null;
   private dragPreview: DragDropPreview | null = null;
   private openMetaHandler: ((target: PortraitMetaTarget) => void) | null = null;
+  private debugVisible = false;
+  private battleUiVisible = true;
   private lastProcessedCueId = 0;
   private lastVfxCueId = 0;
   private lastRoundSeen = 1;
@@ -227,6 +229,27 @@ export class WebCanvasRenderer implements IRendererBridge {
     this.openMetaHandler = handler;
   }
 
+  setDebugVisible(visible: boolean): void {
+    this.debugVisible = visible;
+    this.hud?.setDebugVisible(visible);
+  }
+
+  setBattleUiVisible(visible: boolean): void {
+    this.battleUiVisible = visible;
+    const display = visible ? '' : 'none';
+    if (this.hud) this.hud.element.style.display = display;
+    if (this.draftTray) this.draftTray.element.style.display = display;
+    if (this.scamOverlay) this.scamOverlay.element.style.display = display;
+    if (this.settlementModal) {
+      this.settlementModal.element.style.visibility = visible ? 'visible' : 'hidden';
+      if (!visible) this.settlementModal.element.style.display = 'none';
+    }
+    if (!visible) {
+      this.draftTray?.clearTransientPreviews();
+      this.dragPreview = null;
+    }
+  }
+
   setDragPreview(preview: DragDropPreview | null): void {
     this.dragPreview = preview;
     if (this.latestSnapshot) {
@@ -245,6 +268,7 @@ export class WebCanvasRenderer implements IRendererBridge {
 
     const hud = new PortraitHud({
       onCommand: forward,
+      debugVisible: this.debugVisible,
       onToggleMute: () => soundSynth.toggleMute(),
       onOpenMeta: (target) => {
         soundSynth.unlock();
@@ -274,6 +298,7 @@ export class WebCanvasRenderer implements IRendererBridge {
     this.draftTray = draftTray;
     this.scamOverlay = scamOverlay;
     this.settlementModal = settlementModal;
+    this.setBattleUiVisible(this.battleUiVisible);
 
     this.canvas.addEventListener('click', this.handleCanvasClick);
   }
@@ -1219,18 +1244,29 @@ export class WebCanvasRenderer implements IRendererBridge {
     const isReviving = entity.lifecycle === 'REVIVING';
     const skillFlashTicks = entity.skillFlashTicks ?? 0;
 
-    // 双层透视阵营地面光环（青+金 / 绯红+紫）
+    // 双层高对比度透视阵营底圈（填充盘 + 深色描边 + 粗外环 + 身体背光环），扎堆混战一眼分敌我
     ctx.save();
     ctx.translate(cx, cy + 24 * drawScale);
     ctx.scale(1, 0.38);
-    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.78)' : 'rgba(255, 46, 85, 0.78)';
-    ctx.lineWidth = 3.5;
+    ctx.fillStyle = isPlayer ? 'rgba(98, 230, 216, 0.26)' : 'rgba(255, 46, 85, 0.28)';
     ctx.beginPath();
-    ctx.arc(0, 0, 24 * drawScale, 0, Math.PI * 2);
+    ctx.arc(0, 0, 25 * drawScale, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#090612';
+    ctx.lineWidth = 7.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 25 * drawScale, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = isPlayer ? 'rgba(255, 209, 102, 0.5)' : 'rgba(176, 120, 255, 0.52)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = isPlayer ? C.cyan : C.crimson;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 25 * drawScale, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = isPlayer ? 'rgba(255, 209, 102, 0.62)' : 'rgba(176, 120, 255, 0.64)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(0, 0, 17 * drawScale, 0, Math.PI * 2);
     ctx.stroke();
@@ -1278,6 +1314,15 @@ export class WebCanvasRenderer implements IRendererBridge {
     }
     ctx.restore();
 
+    // 角色背后极淡阵营轮廓光圈，进一步提升扎堆辨识度
+    ctx.save();
+    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.42)' : 'rgba(255, 46, 85, 0.48)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 2 * drawScale, 25 * drawScale, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
     drawCharacterArt(ctx, entity.unitId, cx, cy, {
       scale: drawScale,
       tick,
@@ -1320,11 +1365,25 @@ export class WebCanvasRenderer implements IRendererBridge {
     const barY = cy - 42 * drawScale;
     ctx.fillStyle = 'rgba(7, 6, 15, 0.92)';
     ctx.fillRect(cx - barW / 2 - 2, barY - 2, barW + 4, barH + 4);
-    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.65)' : 'rgba(255, 46, 85, 0.65)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = isPlayer ? 'rgba(98, 230, 216, 0.85)' : 'rgba(255, 46, 85, 0.88)';
+    ctx.lineWidth = 1.8;
     ctx.strokeRect(cx - barW / 2 - 2, barY - 2, barW + 4, barH + 4);
     ctx.fillStyle = isPlayer ? C.cyan : C.crimson;
     ctx.fillRect(cx - barW / 2, barY, Math.round(barW * ratio), barH);
+    // 血条左侧阵营菱形标识（青=我方 / 红=敌方）
+    const mx = cx - barW / 2 - 9;
+    const my = barY + barH / 2;
+    ctx.fillStyle = isPlayer ? C.cyan : C.crimson;
+    ctx.strokeStyle = '#090612';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(mx, my - 5);
+    ctx.lineTo(mx + 5, my);
+    ctx.lineTo(mx, my + 5);
+    ctx.lineTo(mx - 5, my);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
     this.drawStatusStickers(entity, cx, barY - 22, tick);
 

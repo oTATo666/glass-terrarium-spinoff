@@ -30,6 +30,7 @@ export interface PortraitHudOptions {
   readonly onCommand: (cmd: PlayerCommand) => void;
   readonly onToggleMute?: () => boolean;
   readonly onOpenMeta?: (target: PortraitMetaTarget) => void;
+  readonly debugVisible?: boolean;
 }
 
 const MODE_BUTTONS: readonly { id: string; label: string }[] = [
@@ -402,16 +403,17 @@ export class PortraitHud {
     prosperityRowEl.setAttribute('data-ui-anchor', 'PROSPERITY_BAR');
     this.anchors.set('PROSPERITY_BAR', prosperityRowEl);
 
-    // 顶部主模式切换栏：精简 4 键（🔥围城 / ⚔标准 / 🌌8Boss▾ / 📂档案▾），保持 450×800 严格 0px 重叠
+    // 顶部主模式切换栏：4 键热区全部 >= 40px 高，字号清晰防误触
     const modeBar = createEl(
       'div',
-      `position:absolute;left:8px;top:86px;display:flex;align-items:center;gap:3px;pointer-events:auto;z-index:7;white-space:nowrap;`,
+      `position:absolute;left:8px;top:84px;display:flex;align-items:center;gap:4px;pointer-events:auto;z-index:7;white-space:nowrap;`,
     );
     this.modeBarEl = modeBar;
+    const modeBtnBase = `min-height:40px;height:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;border-radius:0;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`;
     for (const item of MODE_BUTTONS) {
       const btn = createEl(
         'button',
-        `padding:2px 5px;border-radius:0;border:2px solid ${C.cyanDim};background:${C.bgOuter};color:${C.textDim};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`,
+        `${modeBtnBase}border:2px solid ${C.cyanDim};background:${C.bgOuter};color:${C.textDim};`,
         item.label,
       );
       btn.type = 'button';
@@ -429,7 +431,7 @@ export class PortraitHud {
 
     this.ultimateToggleBtn = createEl(
       'button',
-      `padding:2px 5px;border-radius:0;border:2px solid ${C.goldDim};background:#211238;color:${C.gold};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`,
+      `${modeBtnBase}border:2px solid ${C.goldDim};background:#211238;color:${C.gold};`,
       '🌌8Boss▾',
     );
     this.ultimateToggleBtn.type = 'button';
@@ -443,7 +445,7 @@ export class PortraitHud {
 
     this.archiveToggleBtn = createEl(
       'button',
-      `padding:2px 5px;border-radius:0;border:2px solid ${C.cyanDim};background:#122238;color:${C.cyan};font-family:inherit;font-size:9px;font-weight:700;cursor:pointer;box-shadow:1px 1px 0 ${C.bgDeep};white-space:nowrap;`,
+      `${modeBtnBase}border:2px solid ${C.cyanDim};background:#122238;color:${C.cyan};`,
       '📂档案▾',
     );
     this.archiveToggleBtn.type = 'button';
@@ -459,16 +461,16 @@ export class PortraitHud {
     // 8 大 Boss 2 列分组下拉（左：表层 4 Boss / 右：跨线 4 终极）
     this.ultimateMenuEl = createEl(
       'div',
-      `position:absolute;left:16px;top:108px;display:none;grid-template-columns:1fr 1fr;gap:3px 5px;padding:5px;background:rgba(14,9,28,0.98);border:1.5px solid ${C.gold};box-shadow:0 6px 20px rgba(0,0,0,0.85);pointer-events:auto;z-index:45;`,
+      `position:absolute;left:16px;top:128px;display:none;grid-template-columns:1fr 1fr;gap:4px 6px;padding:6px;background:rgba(14,9,28,0.98);border:1.5px solid ${C.gold};box-shadow:0 6px 20px rgba(0,0,0,0.85);pointer-events:auto;z-index:45;`,
     );
     this.ultimateMenuEl.append(
-      createEl('div', `font-size:8px;color:${C.cyan};font-weight:700;text-align:center;`, '表层 Boss'),
-      createEl('div', `font-size:8px;color:${C.crimson};font-weight:700;text-align:center;`, '跨线终极'),
+      createEl('div', `font-size:9px;color:${C.cyan};font-weight:700;text-align:center;`, '表层 Boss'),
+      createEl('div', `font-size:9px;color:${C.crimson};font-weight:700;text-align:center;`, '跨线终极'),
     );
     const makeBossItem = (item: { id: string; label: string }, isCross: boolean): HTMLButtonElement => {
       const btn = createEl(
         'button',
-        `padding:3px 6px;border:1px solid ${isCross ? C.crimson : C.cyanDim};background:${isCross ? '#2b0d24' : C.bgMid};color:${C.text};font-family:inherit;font-size:9px;font-weight:700;text-align:left;cursor:pointer;white-space:nowrap;`,
+        `min-height:36px;padding:4px 8px;border:1px solid ${isCross ? C.crimson : C.cyanDim};background:${isCross ? '#2b0d24' : C.bgMid};color:${C.text};font-family:inherit;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;white-space:nowrap;`,
         item.label,
       );
       btn.type = 'button';
@@ -492,12 +494,12 @@ export class PortraitHud {
     // 档案与局外面板下拉
     this.archiveMenuEl = createEl(
       'div',
-      `position:absolute;left:140px;top:108px;display:none;flex-direction:column;gap:3px;padding:4px;background:rgba(14,9,28,0.98);border:1.5px solid ${C.cyan};box-shadow:0 6px 20px rgba(0,0,0,0.85);pointer-events:auto;z-index:45;`,
+      `position:absolute;left:140px;top:128px;display:none;flex-direction:column;gap:4px;padding:5px;background:rgba(14,9,28,0.98);border:1.5px solid ${C.cyan};box-shadow:0 6px 20px rgba(0,0,0,0.85);pointer-events:auto;z-index:45;`,
     );
     for (const item of ARCHIVE_MENU_BUTTONS) {
       const btn = createEl(
         'button',
-        `padding:3px 8px;border:1px solid ${C.cyanDim};background:${C.bgMid};color:${C.text};font-family:inherit;font-size:9px;font-weight:700;text-align:left;cursor:pointer;white-space:nowrap;`,
+        `min-height:36px;padding:4px 10px;border:1px solid ${C.cyanDim};background:${C.bgMid};color:${C.text};font-family:inherit;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;white-space:nowrap;`,
         item.label,
       );
       btn.type = 'button';
@@ -513,14 +515,14 @@ export class PortraitHud {
     // 残缺系统槽位紧凑胶囊条（与左侧阶段徽章及右侧 2x 按钮同行居中，零重叠）
     this.systemSlotsBarEl = createEl(
       'div',
-      `position:absolute;left:162px;right:94px;top:114px;display:none;align-items:center;justify-content:center;gap:3px;pointer-events:none;z-index:5;overflow:hidden;white-space:nowrap;`,
+      `position:absolute;left:162px;right:94px;top:130px;display:none;align-items:center;justify-content:center;gap:3px;pointer-events:none;z-index:5;overflow:hidden;white-space:nowrap;`,
     );
     this.element.append(this.systemSlotsBarEl);
 
     // 顶部左侧：回合/阶段 + 倒计时像素徽章（与右侧加速按钮错开）
     const centerInfo = createEl(
       'div',
-      `position:absolute;left:8px;top:114px;display:flex;align-items:center;gap:5px;padding:3px 7px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:9px;white-space:nowrap;z-index:4;`,
+      `position:absolute;left:8px;top:130px;display:flex;align-items:center;gap:5px;padding:4px 8px;background:${C.bgMid};border:2px solid ${C.cyan};box-shadow:2px 2px 0 ${C.bgDeep};font-size:10px;white-space:nowrap;z-index:4;`,
     );
     this.phaseEl = createEl(
       'span',
@@ -534,7 +536,7 @@ export class PortraitHud {
     // 暗调琉璃 3 段 Boss 血条面板（P1 | P2 | P3 + 幕间返场倒计时条）
     this.bossPanelEl = createEl(
       'div',
-      `position:absolute;left:5%;right:5%;top:174px;display:none;box-sizing:border-box;padding:6px 8px;background:linear-gradient(180deg,rgba(38,18,52,0.96) 0%,rgba(15,8,28,0.97) 100%);border:1.5px solid ${C.crimson};box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),inset 0 0 0 1px rgba(255,209,102,0.34),0 6px 18px rgba(0,0,0,0.72);z-index:10;`,
+      `position:absolute;left:5%;right:5%;top:192px;display:none;box-sizing:border-box;padding:6px 8px;background:linear-gradient(180deg,rgba(38,18,52,0.96) 0%,rgba(15,8,28,0.97) 100%);border:1.5px solid ${C.crimson};box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),inset 0 0 0 1px rgba(255,209,102,0.34),0 6px 18px rgba(0,0,0,0.72);z-index:10;`,
     );
     const bossTopRow = createEl('div', 'display:flex;align-items:center;justify-content:space-between;gap:6px;');
     this.bossNameEl = createEl(
@@ -575,7 +577,7 @@ export class PortraitHud {
 
     this.bossMechanicHintEl = createEl(
       'div',
-      `margin-top:2px;font-size:8px;color:${C.cyan};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`,
+      `margin-top:3px;font-size:9px;line-height:1.35;color:${C.cyan};white-space:normal;word-break:break-word;`,
       '',
     );
 
@@ -608,14 +610,14 @@ export class PortraitHud {
     // 章节名横幅（紧贴 3 段 Boss 血条面板正下方，绝不压盖）
     this.chapterBannerEl = createEl(
       'div',
-      `position:absolute;left:50%;top:268px;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:4px 8px;background:rgba(21,16,42,0.94);border:1.5px solid ${C.gold};box-shadow:0 2px 10px rgba(0,0,0,0.65);color:${C.gold};font-size:11px;font-weight:700;text-align:center;letter-spacing:0.6px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};z-index:9;`,
+      `position:absolute;left:50%;top:302px;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;padding:4px 8px;background:rgba(21,16,42,0.94);border:1.5px solid ${C.gold};box-shadow:0 2px 10px rgba(0,0,0,0.65);color:${C.gold};font-size:11px;font-weight:700;text-align:center;letter-spacing:0.6px;text-shadow:1px 0 ${C.crimson},-1px 0 ${C.cyan};z-index:9;`,
     );
     this.element.append(this.chapterBannerEl);
 
     // 即死红线预警条
     this.redlineBarEl = createEl(
       'div',
-      `position:absolute;left:50%;top:286px;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:5px 10px;background:rgba(74,10,26,0.94);border:1.5px solid ${C.crimson};box-shadow:0 2px 12px rgba(255,46,85,0.45);color:#ffe8ec;font-size:10px;font-weight:700;text-align:center;letter-spacing:0.5px;z-index:12;`,
+      `position:absolute;left:50%;top:332px;transform:translateX(-50%);width:90%;box-sizing:border-box;display:none;padding:5px 10px;background:rgba(74,10,26,0.94);border:1.5px solid ${C.crimson};box-shadow:0 2px 12px rgba(255,46,85,0.45);color:#ffe8ec;font-size:10px;font-weight:700;text-align:center;letter-spacing:0.5px;z-index:12;`,
     );
     this.element.append(this.redlineBarEl);
 
@@ -633,10 +635,10 @@ export class PortraitHud {
     });
     this.element.append(this.notarizeBtn);
 
-    // 静音切换小图标（位于模式栏与右侧调试台按钮之间）
+    // 静音切换小图标（40×40 热区，无调试按钮时贴右对齐，有调试按钮时贴其左侧）
     this.muteBtn = createEl(
       'button',
-      `position:absolute;right:82px;top:86px;width:24px;height:20px;line-height:16px;padding:0;border-radius:2px;border:1.5px solid ${C.cyanDim};background:${C.bgOuter};color:${C.cyan};font-family:inherit;font-size:11px;cursor:pointer;pointer-events:auto;z-index:8;`,
+      `position:absolute;right:${options.debugVisible ? '86px' : '8px'};top:84px;width:40px;height:40px;line-height:36px;padding:0;border-radius:2px;border:1.5px solid ${C.cyanDim};background:${C.bgOuter};color:${C.cyan};font-family:inherit;font-size:14px;cursor:pointer;pointer-events:auto;z-index:8;`,
       '🔊',
     );
     this.muteBtn.type = 'button';
@@ -652,7 +654,7 @@ export class PortraitHud {
     // Boss 进场 / 撤退 / 进化破屏 Cut-in 横幅（严格位于 bossPanel + chapterBanner 下方，0px 重叠）
     this.cutinOverlayEl = createEl(
       'div',
-      `position:absolute;left:0;right:0;top:304px;display:none;align-items:center;gap:10px;padding:7px 14px;box-sizing:border-box;background:linear-gradient(90deg,rgba(9,6,18,0.96) 0%,rgba(66,12,34,0.94) 55%,rgba(9,6,18,0.92) 100%);border-top:2px solid ${C.gold};border-bottom:2px solid ${C.crimson};box-shadow:0 0 24px rgba(255,46,85,0.45);pointer-events:none;z-index:58;`,
+      `position:absolute;left:0;right:0;top:326px;display:none;align-items:center;gap:10px;padding:7px 14px;box-sizing:border-box;background:linear-gradient(90deg,rgba(9,6,18,0.96) 0%,rgba(66,12,34,0.94) 55%,rgba(9,6,18,0.92) 100%);border-top:2px solid ${C.gold};border-bottom:2px solid ${C.crimson};box-shadow:0 0 24px rgba(255,46,85,0.45);pointer-events:none;z-index:58;`,
     );
     this.cutinPortraitCanvas = document.createElement('canvas');
     this.cutinPortraitCanvas.width = 136;
@@ -727,7 +729,7 @@ export class PortraitHud {
     // 2 倍速按钮（锚点：SPEED_BTN，位于右侧与左侧阶段徽章同行错开）
     const speedAnchor = createEl(
       'div',
-      'position:absolute;right:8px;top:114px;pointer-events:auto;z-index:6;',
+      'position:absolute;right:8px;top:130px;pointer-events:auto;z-index:6;',
     );
     speedAnchor.setAttribute('data-ui-anchor', 'SPEED_BTN');
     this.speedBtn = createEl(
@@ -812,6 +814,10 @@ export class PortraitHud {
     this.roulettePanel.renderVisualFrame(dtMs);
   }
 
+  setDebugVisible(visible: boolean): void {
+    this.muteBtn.style.right = visible ? '86px' : '8px';
+  }
+
   /** 渲染一帧只读 HUD 视图模型 */
   render(hud: HudViewModel): void {
     this.latestHud = hud;
@@ -822,7 +828,12 @@ export class PortraitHud {
     this.renderDeskTools(hud);
 
     setText(this.phaseEl, `第 ${hud.round} 回合 · ${PHASE_LABELS[hud.phase]}`);
-    setText(this.countdownEl, `倒计时 ${hud.countdownDisplayedSec}s`);
+    const showCountdown =
+      (hud.phase === 'PREP' || hud.phase === 'DRAFT') && hud.countdownDisplayedSec > 0;
+    this.countdownEl.style.display = showCountdown ? 'inline' : 'none';
+    if (showCountdown) {
+      setText(this.countdownEl, `倒计时 ${hud.countdownDisplayedSec}s`);
+    }
 
     // 同步顶部主模式按钮高亮态（联机 PVP_ONLINE 下锁定模式与加速按钮，防误切回单机）
     const activeMode = hud.activeScenarioId ?? 'SIEGE_NIGHTMARE';
@@ -1011,7 +1022,7 @@ export class PortraitHud {
     if (counterText !== null && counterText.length > 0) {
       const jitterX = hud.tick % 4 < 2 ? -1 : 1;
       this.counterBannerEl.style.display = 'block';
-      this.counterBannerEl.style.top = hasCutin ? '406px' : '336px';
+      this.counterBannerEl.style.top = hasCutin ? '428px' : '360px';
       this.counterBannerEl.style.transform = `translate(${jitterX}px, 0)`;
       setText(this.counterBannerEl, counterText);
     } else {

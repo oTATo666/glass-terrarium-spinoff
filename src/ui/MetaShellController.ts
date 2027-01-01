@@ -37,6 +37,8 @@ export class MetaShellController {
   private readonly deathGallery: DeathGalleryPanel;
 
   private activeOverlay: MetaOverlayTarget | null = null;
+  private hasActiveMatch = false;
+  private returnTarget: 'TERMINAL' | 'MATCH' = 'TERMINAL';
   private draftDeckUnitIds: UnitId[];
   private lastRecordedSettlementKey = '';
 
@@ -54,6 +56,8 @@ export class MetaShellController {
     this.terminal = new ArchiveTerminalSplash({
       onAction: (action) => {
         if (action.type === 'START_SCENARIO') {
+          this.hasActiveMatch = true;
+          this.returnTarget = 'MATCH';
           this.closeAll();
           this.onStartScenario(action.scenario as PlayScenarioId);
         } else if (action.type === 'OPEN_MULTIPLAYER') {
@@ -61,7 +65,7 @@ export class MetaShellController {
         } else if (action.type === 'CHECK_UPDATE') {
           options.onCheckUpdate?.();
         } else {
-          this.openOverlay(action.target);
+          this.openOverlay(action.target, 'TERMINAL');
         }
       },
     });
@@ -89,14 +93,14 @@ export class MetaShellController {
           const res = this.store.setSelectedDeck(this.draftDeckUnitIds);
           if (res.valid) {
             this.onApplyDeck(this.store.getState().selectedDeckUnitIds);
-            this.closeAll();
+            this.closeCurrentPanel();
           } else {
             this.deckBuilder.render(this.store.buildDeckBuilderViewModel(this.draftDeckUnitIds));
           }
           break;
         }
         case 'CLOSE_META_PANEL': {
-          this.closeAll();
+          this.closeCurrentPanel();
           break;
         }
         case 'SELECT_COMPENDIUM_ENTRY':
@@ -125,7 +129,31 @@ export class MetaShellController {
     return this.activeOverlay !== null;
   }
 
-  openOverlay(target: MetaOverlayTarget): void {
+  getActiveOverlay(): MetaOverlayTarget | null {
+    return this.activeOverlay;
+  }
+
+  getReturnTarget(): 'TERMINAL' | 'MATCH' {
+    return this.returnTarget;
+  }
+
+  setMatchActive(active: boolean): void {
+    this.hasActiveMatch = active;
+    if (!active) {
+      this.returnTarget = 'TERMINAL';
+    }
+  }
+
+  isMatchActive(): boolean {
+    return this.hasActiveMatch;
+  }
+
+  openOverlay(target: MetaOverlayTarget, origin?: 'TERMINAL' | 'MATCH'): void {
+    if (target !== 'TERMINAL') {
+      this.returnTarget =
+        origin ??
+        (this.activeOverlay === 'TERMINAL' || !this.hasActiveMatch ? 'TERMINAL' : 'MATCH');
+    }
     this.hideAllPanels();
     this.activeOverlay = target;
     if (target === 'TERMINAL') {
@@ -139,6 +167,14 @@ export class MetaShellController {
       this.deathGallery.render(this.store.buildDeathGalleryViewModel());
     }
     this.onOverlayChanged?.(true);
+  }
+
+  closeCurrentPanel(): void {
+    if (this.returnTarget === 'TERMINAL' || !this.hasActiveMatch) {
+      this.openOverlay('TERMINAL');
+      return;
+    }
+    this.closeAll();
   }
 
   closeAll(): void {

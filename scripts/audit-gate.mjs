@@ -182,6 +182,63 @@ function runGitLines(args) {
     .filter((line) => line.length > 0);
 }
 
+const COPY_DATA_FILES = [
+  'src/data/units.ts',
+  'src/data/bosses.ts',
+  'src/data/systems.ts',
+  'src/data/copywriting.ts',
+];
+
+const COPY_FIELD_NAMES = new Set([
+  'mechanismSummary',
+  'counterSummary',
+  'positiveSummary',
+  'drawbackSummary',
+  'flavorText',
+  'triggerHint',
+  'subtitle',
+  'description',
+  'redactedText',
+  'teaserHook',
+  'text',
+]);
+
+const FORBIDDEN_COPY_PATTERNS = [
+  { name: 'params.*', regex: /\bparams\./g },
+  { name: 'Bps/bps', regex: /[Bb]ps\b/g },
+  { name: 'tick/ticks', regex: /\bticks?\b/gi },
+  { name: 'ALL_CAPS_ENUM', regex: /\b[A-Z]{2,}_[A-Z0-9_]+\b/g },
+  {
+    name: 'STATUS_ENUM',
+    regex: /\b(?:POLLUTED|SILENCE|SILENCED|SLOWED|INVINCIBLE|REVIVING|CRITICAL|PUDDLE|DIRECT|STUNNED|DISGUISED|ERASED|DEAD|ALIVE|NONE)\b/g,
+  },
+];
+
+function scanPlayerFacingCopy(relPath, raw) {
+  const found = [];
+  const fieldRegex = new RegExp(
+    `\\b(${Array.from(COPY_FIELD_NAMES).join('|')})\\s*:\\s*(['"\`])((?:\\\\.|(?!\\2)[\\s\\S])*?)\\2`,
+    'g',
+  );
+  let fieldMatch = fieldRegex.exec(raw);
+  while (fieldMatch !== null) {
+    const fieldName = fieldMatch[1];
+    const text = fieldMatch[3];
+    const line = getLineNumber(raw, fieldMatch.index);
+    for (const rule of FORBIDDEN_COPY_PATTERNS) {
+      rule.regex.lastIndex = 0;
+      const hit = rule.regex.exec(text);
+      if (hit !== null) {
+        found.push(
+          `[COPY_LEAK] ${relPath}:${line} (${fieldName}) leaked "${hit[0]}" (${rule.name})`,
+        );
+      }
+    }
+    fieldMatch = fieldRegex.exec(raw);
+  }
+  return found;
+}
+
 const violations = [];
 
 const files = collectTsFiles(SRC_DIR);
@@ -198,6 +255,10 @@ for (const filePath of files) {
       violations.push(`[DETERMINISM/TYPE] ${relPath}:${line} forbidden pattern "${rule.name}"`);
       match = rule.regex.exec(cleaned);
     }
+  }
+
+  if (COPY_DATA_FILES.includes(relPath)) {
+    violations.push(...scanPlayerFacingCopy(relPath, cleaned));
   }
 }
 

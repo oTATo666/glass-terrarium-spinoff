@@ -5,6 +5,7 @@ import {
   LOGICAL_WIDTH,
   REFRESH_DRAFT_ENERGY_COST,
 } from '@/types';
+import { UNIT_CONFIG_MAP } from '@/data';
 import { createCharacterPortraitCanvas } from '../art';
 import { PIXEL_FONT_FAMILY, PIXEL_UI_COLORS as C } from './pixelCanvas';
 
@@ -87,7 +88,16 @@ export class DraftCardTray {
   private readonly refreshBtn: HTMLButtonElement;
   private readonly refreshLabelEl: HTMLSpanElement;
   private readonly refreshCostEl: HTMLSpanElement;
+  private readonly previewPopoverEl: HTMLDivElement;
+  private readonly previewTitleEl: HTMLDivElement;
+  private readonly previewMetaEl: HTMLDivElement;
+  private readonly previewDescEl: HTMLDivElement;
+  private previewCardId: string | null = null;
+  private longPressTimer: number | null = null;
   private latestHud: HudViewModel | null = null;
+  private readonly handleWindowBlur = (): void => {
+    this.clearTransientPreviews();
+  };
 
   constructor(options: DraftCardTrayOptions) {
     this.onCommand = options.onCommand;
@@ -113,9 +123,26 @@ export class DraftCardTray {
     this.cardLayer = createEl('div', 'position:absolute;inset:0;pointer-events:none;');
     this.element.append(this.cardLayer);
 
+    // 单卡悬停/长按简洁预览浮层（紧贴手牌上方、避开中央交战区、同时仅显示 1 张）
+    this.previewPopoverEl = createEl(
+      'div',
+      `position:absolute;left:50%;bottom:25.8%;transform:translateX(-50%);width:88%;box-sizing:border-box;display:none;flex-direction:column;gap:3px;padding:7px 9px;background:rgba(12,9,26,0.96);border:1.5px solid ${C.gold};box-shadow:0 4px 16px rgba(0,0,0,0.82);pointer-events:none;z-index:16;`,
+    );
+    this.previewPopoverEl.className = 'draft-card-preview';
+    this.previewTitleEl = createEl('div', `font-size:11px;font-weight:700;color:${C.gold};`, '');
+    this.previewMetaEl = createEl('div', `font-size:9px;color:${C.cyan};`, '');
+    this.previewDescEl = createEl(
+      'div',
+      `font-size:9.5px;line-height:1.38;color:${C.textDim};word-break:break-word;`,
+      '',
+    );
+    this.previewPopoverEl.append(this.previewTitleEl, this.previewMetaEl, this.previewDescEl);
+    this.element.append(this.previewPopoverEl);
+
+    // 刷新卡池按钮：右移至手牌槽上方右侧净空区，绝不压盖我方底座水晶
     this.refreshBtn = createEl(
       'button',
-      `position:absolute;left:50%;top:69.2%;transform:translate(-50%,-50%);pointer-events:auto;display:flex;align-items:center;gap:5px;padding:4px 10px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:10px;font-weight:700;line-height:1.2;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};z-index:6;white-space:nowrap;`,
+      `position:absolute;right:8px;top:71.2%;transform:translateY(-50%);pointer-events:auto;display:flex;align-items:center;gap:5px;min-height:30px;padding:4px 10px;border-radius:0;border:2px solid ${C.cyan};background:${C.bgMid};color:${C.cyan};font-family:inherit;font-size:10px;font-weight:700;line-height:1.2;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};z-index:6;white-space:nowrap;`,
     );
     this.refreshBtn.type = 'button';
     this.refreshLabelEl = createEl('span', '', '刷新卡池');
@@ -126,6 +153,7 @@ export class DraftCardTray {
     );
     this.refreshBtn.append(this.refreshLabelEl, this.refreshCostEl);
     this.refreshBtn.addEventListener('click', () => {
+      this.clearTransientPreviews();
       const hud = this.latestHud;
       if (!hud) return;
       const isDraftPhase = hud.phase === 'DRAFT';
@@ -135,6 +163,9 @@ export class DraftCardTray {
       this.onCommand({ type: 'REFRESH_DRAFT', tick: hud.tick });
     });
     this.element.append(this.refreshBtn);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', this.handleWindowBlur);
+    }
   }
 
   /** 渲染一帧只读 HUD 视图模型中的三选一卡牌与诈骗状态 */
@@ -182,6 +213,22 @@ export class DraftCardTray {
         this.cardNodes.delete(cardId);
       }
     }
+
+    if (
+      !trayActive ||
+      (this.previewCardId !== null && !seen.has(this.previewCardId))
+    ) {
+      this.hideCardPreview();
+      if (!trayActive) {
+        this.onDragPreview?.(null);
+      }
+    }
+  }
+
+  /** 立即清理悬停预览、长按定时器与拖拽落点预览（防止失焦/切面板/出牌后残留） */
+  clearTransientPreviews(): void {
+    this.hideCardPreview();
+    this.onDragPreview?.(null);
   }
 
   /** 暴露 CARD_SLOT_0 ~ CARD_SLOT_2 锚点 DOM */
@@ -194,8 +241,55 @@ export class DraftCardTray {
   }
 
   destroy(): void {
+    this.clearTransientPreviews();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('blur', this.handleWindowBlur);
+    }
     this.cardNodes.clear();
     this.element.remove();
+  }
+
+  private clearLongPressTimer(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  private showCardPreview(card: CardOption): void {
+    const hud = this.latestHud;
+    if (!hud || card.isBlackedOut) return;
+    if (
+      hud.activeScams.some(
+        (scam) => scam.type === 'INK_BLACKOUT_CARD' && scam.cardId === card.cardId,
+      )
+    ) {
+      return;
+    }
+    const unitCfg = card.unitId ? UNIT_CONFIG_MAP.get(card.unitId) : undefined;
+    const tax = (hud.deployOverheatStacks ?? 0) * DEPLOY_OVERHEAT_TAX_PER_STACK;
+    const effectiveCost = card.cost !== undefined ? card.cost + tax : undefined;
+    this.previewCardId = card.cardId;
+    setText(this.previewTitleEl, `${card.title} · ${card.subtitle}`);
+    setText(
+      this.previewMetaEl,
+      effectiveCost !== undefined
+        ? `部署费用 ${effectiveCost}${tax > 0 ? `（含过热 +${tax}）` : ''} · 战力 ${card.powerScore}`
+        : `战力 ${card.powerScore}`,
+    );
+    setText(
+      this.previewDescEl,
+      unitCfg
+        ? `${unitCfg.mechanismSummary}\n克制：${unitCfg.counterSummary}`
+        : this.formatCardMeta(card),
+    );
+    this.previewPopoverEl.style.display = 'flex';
+  }
+
+  private hideCardPreview(): void {
+    this.clearLongPressTimer();
+    this.previewCardId = null;
+    this.previewPopoverEl.style.display = 'none';
   }
 
   private createCardNode(card: CardOption): CardNode {
@@ -257,8 +351,18 @@ export class DraftCardTray {
     );
 
     root.append(portraitRow, titleEl, subtitleEl, metaEl, dodgeEl, blackoutMaskEl);
-    root.addEventListener('pointerenter', () => {
+    root.addEventListener('pointerenter', (ev) => {
       this.onCardHover?.();
+      if (ev.pointerType === 'mouse') {
+        this.showCardPreview(card);
+      }
+    });
+    root.addEventListener('pointerleave', () => {
+      if (this.previewCardId === card.cardId) {
+        this.hideCardPreview();
+      } else {
+        this.clearLongPressTimer();
+      }
     });
 
     let pointerId: number | null = null;
@@ -283,6 +387,15 @@ export class DraftCardTray {
       startX = ev.clientX;
       startY = ev.clientY;
       isDragging = false;
+      if (ev.pointerType !== 'mouse' && typeof window !== 'undefined') {
+        this.clearLongPressTimer();
+        this.longPressTimer = window.setTimeout(() => {
+          this.longPressTimer = null;
+          if (!isDragging && pointerId === ev.pointerId) {
+            this.showCardPreview(card);
+          }
+        }, 260);
+      }
       try {
         root.setPointerCapture(ev.pointerId);
       } catch {
@@ -294,6 +407,7 @@ export class DraftCardTray {
       if (pointerId !== ev.pointerId) return;
       const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
       if (dist > 14 && card.unitId) {
+        this.hideCardPreview();
         isDragging = true;
         root.classList.add('draft-card--dragging');
         const logical = toLogical(ev.clientX, ev.clientY);
@@ -313,6 +427,7 @@ export class DraftCardTray {
       pointerId = null;
       isDragging = false;
       root.classList.remove('draft-card--dragging');
+      this.hideCardPreview();
       if (wasDragging) {
         this.onDragPreview?.(null);
       }
@@ -341,6 +456,7 @@ export class DraftCardTray {
       pointerId = null;
       isDragging = false;
       root.classList.remove('draft-card--dragging');
+      this.hideCardPreview();
       if (wasDragging) {
         this.onDragPreview?.(null);
       }

@@ -44,7 +44,7 @@ export class DeckBuilderPanel {
 
     const header = createEl(
       'div',
-      `display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1.5px solid ${C.goldDim};`,
+      `flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1.5px solid ${C.goldDim};`,
     );
     this.summaryEl = createEl(
       'div',
@@ -58,17 +58,20 @@ export class DeckBuilderPanel {
     );
     const closeBtn = createEl(
       'button',
-      `padding:4px 9px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:${C.crimson};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};flex:none;`,
+      `flex:none;min-height:36px;min-width:56px;padding:4px 9px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:${C.crimson};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
       '关闭',
     );
     closeBtn.type = 'button';
     closeBtn.setAttribute('data-meta-action', 'CLOSE_META_PANEL');
-    closeBtn.addEventListener('click', () => this.onCommand({ type: 'CLOSE_META_PANEL' }));
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.onCommand({ type: 'CLOSE_META_PANEL' });
+    });
     header.append(this.summaryEl, this.countEl, closeBtn);
 
     const statusBar = createEl(
       'div',
-      `margin-top:8px;padding:7px 9px;border:1.5px solid ${C.cyanDim};background:${C.bgPanel};box-shadow:2px 2px 0 ${C.bgDeep};`,
+      `flex:none;margin-top:8px;padding:7px 9px;border:1.5px solid ${C.cyanDim};background:${C.bgPanel};box-shadow:2px 2px 0 ${C.bgDeep};`,
     );
     this.statusEl = createEl(
       'div',
@@ -78,15 +81,24 @@ export class DeckBuilderPanel {
     this.statusEl.setAttribute('data-deck-status', 'pending');
     statusBar.append(this.statusEl);
 
-    this.gridEl = createEl(
+    const scrollHint = createEl(
       'div',
-      `margin-top:9px;flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:7px;padding-right:2px;align-content:start;`,
+      `flex:none;margin-top:6px;padding:3px 6px;font-size:9.5px;color:${C.gold};text-align:center;background:rgba(20,16,42,0.85);border:1px solid rgba(255,209,102,0.28);`,
+      '↓ 上下滑动浏览全部 30 张异常兵种 · 点击选入 / 移出卡组',
     );
 
-    const footer = createEl('div', 'display:flex;gap:8px;margin-top:9px;');
+    this.gridEl = createEl(
+      'div',
+      `margin-top:8px;flex:1 1 0;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:7px;padding:2px 4px 16px 2px;align-content:start;overscroll-behavior:contain;`,
+    );
+
+    const footer = createEl(
+      'div',
+      `flex:none;display:flex;gap:8px;margin-top:6px;padding-top:8px;border-top:1.5px solid ${C.goldDim};background:${C.bgOuter};z-index:2;`,
+    );
     this.resetBtn = createEl(
       'button',
-      `flex:1;padding:9px 4px;border:1.5px solid ${C.purple};background:${C.bgPanel};color:${C.purple};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
+      `flex:1;min-height:40px;padding:9px 4px;border:1.5px solid ${C.purple};background:${C.bgPanel};color:${C.purple};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
       '重置默认卡组',
     );
     this.resetBtn.type = 'button';
@@ -96,7 +108,7 @@ export class DeckBuilderPanel {
     });
     this.confirmBtn = createEl(
       'button',
-      `flex:1;padding:9px 4px;border:1.5px solid ${C.gold};background:${C.bgPanel};color:${C.gold};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
+      `flex:1;min-height:40px;padding:9px 4px;border:1.5px solid ${C.gold};background:${C.bgPanel};color:${C.gold};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
       '确认出战卡组',
     );
     this.confirmBtn.type = 'button';
@@ -107,7 +119,7 @@ export class DeckBuilderPanel {
     });
     footer.append(this.resetBtn, this.confirmBtn);
 
-    this.element.append(header, statusBar, this.gridEl, footer);
+    this.element.append(header, statusBar, scrollHint, this.gridEl, footer);
   }
 
   /** 渲染卡组构筑视图模型（tick 参数兼容统一渲染签名） */

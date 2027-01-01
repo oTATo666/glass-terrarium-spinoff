@@ -43,19 +43,19 @@ export const BASE_EMERGENCY_PULSE_DAMAGE = 120;
 /** 战斗中实时部署能量上限 */
 export const DEPLOY_ENERGY_MAX = 100;
 /** 开战初始部署能量 */
-export const DEPLOY_ENERGY_INITIAL = 60;
+export const DEPLOY_ENERGY_INITIAL = 75;
 /** 每逻辑帧回复的部署能量（兼容旧导出） */
 export const DEPLOY_ENERGY_REGEN_PER_TICK = 1;
-/** 确定性整数分频回能分子（每 20 ticks 累计 9 点 = +9/s，无浮点漂移） */
-export const DEPLOY_ENERGY_REGEN_NUMERATOR = 9;
+/** 确定性整数分频回能分子（每 20 ticks 累计 11 点 = +11/s，无浮点漂移） */
+export const DEPLOY_ENERGY_REGEN_NUMERATOR = 11;
 /** 确定性整数分频回能分母（等于 TICK_RATE） */
 export const DEPLOY_ENERGY_REGEN_DENOMINATOR = TICK_RATE;
 /** 连拍过热层数上限 */
-export const DEPLOY_OVERHEAT_MAX_STACKS = 3;
+export const DEPLOY_OVERHEAT_MAX_STACKS = 2;
 /** 每层连拍过热税（部署费用附加） */
-export const DEPLOY_OVERHEAT_TAX_PER_STACK = 15;
-/** 每层过热持续时长（2.5s = 50 ticks） */
-export const DEPLOY_OVERHEAT_DURATION_TICKS = 50;
+export const DEPLOY_OVERHEAT_TAX_PER_STACK = 8;
+/** 每层过热持续时长（1.5s = 30 ticks） */
+export const DEPLOY_OVERHEAT_DURATION_TICKS = 30;
 /** 桌边道具·透支借贷立即获取能量 */
 export const DESK_TOOL_OVERDRAFT_AMOUNT = 45;
 /** 桌边道具·透支借贷锁定自然回能时长（4s = 80 ticks） */

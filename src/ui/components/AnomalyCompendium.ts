@@ -61,7 +61,7 @@ export class AnomalyCompendium {
 
     const header = createEl(
       'div',
-      `display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1.5px solid ${C.cyanDim};`,
+      `flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1.5px solid ${C.cyanDim};`,
     );
     const title = createEl(
       'div',
@@ -70,19 +70,22 @@ export class AnomalyCompendium {
     );
     const closeBtn = createEl(
       'button',
-      `padding:5px 10px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:${C.crimson};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
+      `flex:none;min-height:36px;min-width:56px;padding:5px 10px;border:1.5px solid ${C.crimson};background:${C.bgPanel};color:${C.crimson};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
       '关闭',
     );
     closeBtn.type = 'button';
     closeBtn.setAttribute('data-meta-action', 'CLOSE_META_PANEL');
-    closeBtn.addEventListener('click', () => this.onCommand({ type: 'CLOSE_META_PANEL' }));
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.onCommand({ type: 'CLOSE_META_PANEL' });
+    });
     header.append(title, closeBtn);
 
-    const tabRow = createEl('div', 'display:flex;gap:6px;margin-top:8px;');
+    const tabRow = createEl('div', 'flex:none;display:flex;gap:6px;margin-top:8px;');
     for (const tab of TABS) {
       const btn = createEl(
         'button',
-        `flex:1;padding:7px 4px;border:1.5px solid ${C.purpleDim};background:${C.bgPanel};color:${C.textDim};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
+        `flex:1;min-height:36px;padding:7px 4px;border:1.5px solid ${C.purpleDim};background:${C.bgPanel};color:${C.textDim};font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};`,
         tab.label,
       );
       btn.type = 'button';
@@ -95,11 +98,11 @@ export class AnomalyCompendium {
       tabRow.append(btn);
     }
 
-    this.seriesRow = createEl('div', 'display:flex;gap:4px;margin-top:7px;flex-wrap:wrap;');
+    this.seriesRow = createEl('div', 'flex:none;display:flex;gap:4px;margin-top:7px;flex-wrap:wrap;');
     for (const series of SERIES_FILTERS) {
       const btn = createEl(
         'button',
-        `padding:4px 8px;border:1.5px solid ${C.cyanDim};background:${C.bgDeep};color:${C.textDim};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;`,
+        `padding:4px 8px;min-height:30px;border:1.5px solid ${C.cyanDim};background:${C.bgDeep};color:${C.textDim};font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;`,
         series === 'ALL' ? '全部' : `${series} 系`,
       );
       btn.type = 'button';
@@ -114,7 +117,7 @@ export class AnomalyCompendium {
 
     this.countEl = createEl(
       'div',
-      `margin-top:7px;font-size:10px;color:${C.textMuted};letter-spacing:0.5px;`,
+      `flex:none;margin-top:7px;font-size:10px;color:${C.textMuted};letter-spacing:0.5px;`,
       '',
     );
     this.emptyEl = createEl(
@@ -124,7 +127,7 @@ export class AnomalyCompendium {
     );
     this.gridEl = createEl(
       'div',
-      `margin-top:8px;flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px;padding-right:2px;align-content:start;`,
+      `margin-top:8px;flex:1 1 0;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 16px 0;align-content:start;overscroll-behavior:contain;`,
     );
 
     this.element.append(header, tabRow, this.seriesRow, this.countEl, this.emptyEl, this.gridEl);
@@ -189,7 +192,10 @@ export class AnomalyCompendium {
       for (const boss of bosses) {
         const isUnlocked = encountered.has(boss.id);
         const spriteId = boss.spriteId ?? boss.id;
-        const icon = createPixelIconCanvas(spriteId, 3);
+        const icon = createPixelIconCanvas(spriteId, 2);
+        icon.style.width = '34px';
+        icon.style.height = '34px';
+        icon.style.display = 'block';
         if (!isUnlocked) lockedFilterIcon(icon);
         const card = this.createEntryCard('BOSS', boss.id, `${boss.name} · ${boss.subtitle}`, boss.tier === 'CROSS_TIMELINE' ? '跨时间线 · 零号切面' : '表层废案', icon, isUnlocked, [
           `机制：${boss.mechanismSummary}`,
@@ -231,7 +237,7 @@ export class AnomalyCompendium {
   ): HTMLButtonElement {
     const card = createEl(
       'button',
-      `display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:7px;border:1.5px solid ${unlocked ? C.cyanDim : '#3d3a5a'};background:linear-gradient(180deg,${C.bgPanel} 0%,${C.bgDeep} 100%);color:${C.text};font-family:inherit;text-align:left;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};height:auto;align-self:stretch;overflow:hidden;`,
+      `display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:5px;padding:8px;border:1.5px solid ${unlocked ? C.cyanDim : '#3d3a5a'};background:linear-gradient(180deg,${C.bgPanel} 0%,${C.bgDeep} 100%);color:${C.text};font-family:inherit;text-align:left;cursor:pointer;box-shadow:2px 2px 0 ${C.bgDeep};height:auto;min-height:0;align-self:stretch;overflow:visible;`,
     );
     card.type = 'button';
     card.className = 'compendium-entry';
@@ -239,21 +245,28 @@ export class AnomalyCompendium {
     card.setAttribute('data-entry-id', entryId);
     card.setAttribute('data-locked', unlocked ? 'false' : 'true');
 
-    const iconRow = createEl('div', 'display:flex;align-items:center;gap:6px;');
+    const lockedTitle =
+      entryKind === 'BOSS'
+        ? '未知废案 Boss · ？？？'
+        : entryKind === 'SYSTEM'
+          ? '未知残缺系统 · ？？？'
+          : '未知异常体 · ？？？';
+
+    const iconRow = createEl('div', 'display:flex;align-items:flex-start;gap:7px;');
     const iconWrap = createEl(
       'div',
-      `width:36px;height:36px;display:flex;align-items:center;justify-content:center;flex:none;background:${C.bgMid};border:1px solid ${unlocked ? C.cyanDim : '#3d3a5a'};`,
+      `width:40px;height:40px;display:flex;align-items:center;justify-content:center;flex:none;overflow:hidden;background:${C.bgMid};border:1px solid ${unlocked ? C.cyanDim : '#3d3a5a'};`,
     );
     iconWrap.append(icon);
-    const titleWrap = createEl('div', 'display:flex;flex-direction:column;gap:2px;min-width:0;');
+    const titleWrap = createEl('div', 'flex:1;display:flex;flex-direction:column;gap:3px;min-width:0;');
     const titleEl = createEl(
       'div',
-      `font-size:11px;font-weight:700;color:${unlocked ? C.text : C.textMuted};line-height:1.25;word-break:break-all;`,
-      unlocked ? titleText : `？？？ · ${entryId}`,
+      `font-size:11px;font-weight:700;color:${unlocked ? C.text : C.textMuted};line-height:1.3;word-break:break-word;`,
+      unlocked ? titleText : lockedTitle,
     );
     const subtitleEl = createEl(
       'div',
-      `font-size:9px;color:${unlocked ? C.gold : C.textMuted};line-height:1.25;`,
+      `font-size:9.5px;color:${unlocked ? C.gold : C.textMuted};line-height:1.35;white-space:normal;word-break:break-word;`,
       subtitleText,
     );
     titleWrap.append(titleEl, subtitleEl);
@@ -263,8 +276,8 @@ export class AnomalyCompendium {
     for (const line of lines) {
       const lineEl = createEl(
         'div',
-        `font-size:9px;line-height:1.4;color:${unlocked ? C.textDim : C.textMuted};word-break:break-word;`,
-        unlocked ? line : '【数据未解锁】',
+        `font-size:9.5px;line-height:1.42;color:${unlocked ? C.textDim : C.textMuted};white-space:normal;word-break:break-word;`,
+        unlocked ? line : '【档案未解锁】',
       );
       card.append(lineEl);
     }

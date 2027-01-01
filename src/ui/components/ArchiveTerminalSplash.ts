@@ -56,7 +56,7 @@ export class ArchiveTerminalSplash {
     this.onAction = options.onAction;
     this.element = createEl(
       'div',
-      `position:absolute;inset:0;display:none;flex-direction:column;justify-content:space-between;box-sizing:border-box;padding:16px 14px 14px;background:radial-gradient(circle at 50% 14%,rgba(46,24,78,0.97) 0%,rgba(12,10,26,0.98) 58%,rgba(6,5,14,0.99) 100%);font-family:${PIXEL_FONT_FAMILY};color:${C.text};pointer-events:auto;z-index:26;overflow:auto;`,
+      `position:absolute;inset:0;display:none;flex-direction:column;justify-content:space-between;box-sizing:border-box;padding:16px 14px 14px;background:radial-gradient(circle at 50% 14%,#28144a 0%,#0c0a1a 58%,#06050e 100%);font-family:${PIXEL_FONT_FAMILY};color:${C.text};pointer-events:auto;z-index:26;overflow:auto;`,
     );
     this.element.className = 'archive-terminal-splash';
 
