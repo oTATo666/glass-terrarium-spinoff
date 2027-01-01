@@ -348,4 +348,46 @@ describe('MultiplayerSession（邀请制 1v1 确定性帧同步）', () => {
     expect(host.advanceStep(engine)).toBe(true); // turn 0 来自 startMatch 自发
     expect(host.advanceStep(engine)).toBe(false); // turn 1 没有合法新帧，旧帧被过滤
   });
+
+  it('回归：协议 v2 拒绝 protocolVersion:1 的旧访客 HELLO 与旧房主 WELCOME', () => {
+    expect(MULTIPLAYER_PROTOCOL_VERSION).toBe(2);
+
+    // 1) 旧访客（v1）发 HELLO 给新房主（v2）→ REJECT(PROTOCOL_MISMATCH) 且 startMatch() === false
+    const [tHost, tLegacyGuest] = MemoryTransport.createPair();
+    const hostSession = new MultiplayerSession();
+    hostSession.attachTransport(tHost, 'HOST', 'V2TEST');
+    tHost.open();
+    tLegacyGuest.send({
+      type: 'HELLO',
+      inviteCode: 'V2TEST',
+      nickname: '旧版访客',
+      deckUnitIds: ['A01', 'A02', 'B01', 'C02'],
+      appVersion: APP_VERSION,
+      buildId: '20261230-mp1',
+      protocolVersion: 1,
+    });
+    expect(tHost.lastSent?.type).toBe('REJECT');
+    if (tHost.lastSent?.type === 'REJECT') {
+      expect(tHost.lastSent.reason).toBe('PROTOCOL_MISMATCH');
+    }
+    expect(hostSession.getSnapshot().peerConnected).toBe(false);
+    expect(hostSession.startMatch(20270101)).toBe(false);
+
+    // 2) 旧房主（v1）发 WELCOME 给新客户端（v2）→ 新客户端进入 ERROR
+    const [tLegacyHost, tNewGuest] = MemoryTransport.createPair();
+    const newGuest = new MultiplayerSession();
+    newGuest.attachTransport(tNewGuest, 'GUEST', 'V2TEST');
+    tLegacyHost.send({
+      type: 'WELCOME',
+      inviteCode: 'V2TEST',
+      hostNickname: '旧版房主',
+      hostDeckUnitIds: ['A01', 'A02', 'B01', 'C02'],
+      appVersion: APP_VERSION,
+      buildId: '20261230-mp1',
+      protocolVersion: 1,
+    });
+    expect(newGuest.getSnapshot().state).toBe('ERROR');
+    expect(newGuest.getSnapshot().peerConnected).toBe(false);
+    expect(newGuest.getSnapshot().errorMessage).toContain('协议');
+  });
 });

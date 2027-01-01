@@ -4,7 +4,7 @@ import type { PlayerCommand } from './scam';
 /** 应用版本与联机协议常量（与 public/version.json 保持同步） */
 export const APP_VERSION = '0.2.0';
 export const APP_BUILD_ID = '20270101-mp2';
-export const MULTIPLAYER_PROTOCOL_VERSION = 1;
+export const MULTIPLAYER_PROTOCOL_VERSION = 2;
 export const LOCKSTEP_TURN_TICKS = 2;
 export const LOCKSTEP_HASH_INTERVAL_TICKS = 20;
 /** 双方基地纵坐标之和：PLAYER_BASE_POS.y (10300) + ENEMY_BASE_POS.y (2900) */

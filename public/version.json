@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "buildId": "20270101-mp2",
   "releasedAt": "2027-01-01",
-  "minCompatibleProtocol": 1,
+  "minCompatibleProtocol": 2,
   "forceReload": false,
   "changelog": [
     "修复首屏预开局偷跑倒计时与面板返回来源错乱，生产默认隐藏调试台（仅 ?debug=1 或 dev 显示）",
