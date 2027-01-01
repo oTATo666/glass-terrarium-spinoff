@@ -95,3 +95,13 @@
      ```powershell
      gitleaks detect --source "D:\琉璃箱庭：废案回收站\glass_terrarium_spinoff_starter"
      ```
+
+---
+
+## 四、第二轮安全修缮处置记录（2027-01-01）
+
+- **已升级 `vitest` `3.2.7` → `5.1.2`**（移除 `tinypool@1.1.1` 及旧版 `@vitest/mocker`），**已全部清零 `npm audit` 漏洞告警**：
+  - 复测 `npm audit --json`：`{"info":0,"low":0,"moderate":0,"high":0,"critical":0,"total":0}`（EXIT=0）。
+  - 回归验证：`typecheck`（EXIT=0）、`test:lockstep`（3/3）、`npm test`（13 文件 / 149 用例全绿）、`audit:gate`（0 violations）、`vite build`（EXIT=0）。
+- **已加固 `.gitignore`**：新增 `.dev.vars`、`.dev.vars.*`、`.wrangler/`，防止后续 Cloudflare Worker 本地环境变量与构建缓存误入库。
+- **剩余待办（需后续专项评估）**：`relay-worker/src/index.ts` 的 WebSocket `Origin` 校验、消息 `type` 白名单/UTF-8 字节上限/限流及客户端 `WebSocketRelayTransport.ts` 运行时 Schema 守卫仍按第三节路线图跟进。

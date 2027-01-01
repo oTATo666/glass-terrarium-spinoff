@@ -5,4 +5,7 @@ build/
 *.log
 .env
 .env.local
+.dev.vars
+.dev.vars.*
+.wrangler/
 coverage/
