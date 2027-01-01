@@ -65,7 +65,9 @@ export class LocalTabTransport implements IMultiplayerTransport {
           return;
         }
 
-        if (env.payload.type === 'HELLO' || env.payload.type === 'WELCOME') {
+        if (env.payload.type === 'LEAVE' && env.senderId === this.boundPeerId) {
+          this.boundPeerId = null;
+        } else if (env.payload.type === 'HELLO' || env.payload.type === 'WELCOME') {
           this.boundPeerId = env.senderId;
         }
         this.messageHandler?.(env.payload);

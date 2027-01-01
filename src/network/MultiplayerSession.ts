@@ -573,6 +573,7 @@ export class MultiplayerSession {
         this.peerDeckUnitIds = msg.deckUnitIds.slice();
         this.peerReady = true;
         this.state = 'CONNECTED';
+        this.errorMessage = null;
         this.versionWarning =
           msg.buildId !== APP_BUILD_ID
             ? `提示：对手版本为 v${msg.appVersion} (${msg.buildId})，建议双方检查更新至同一构建。`
@@ -603,6 +604,7 @@ export class MultiplayerSession {
         this.peerDeckUnitIds = msg.hostDeckUnitIds.slice();
         this.peerReady = true;
         this.state = 'CONNECTED';
+        this.errorMessage = null;
         this.versionWarning =
           msg.buildId !== APP_BUILD_ID
             ? `提示：房主版本为 v${msg.appVersion} (${msg.buildId})，建议双方检查更新至同一构建。`

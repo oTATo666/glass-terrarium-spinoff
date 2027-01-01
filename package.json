@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:lockstep": "vitest run tests/lockstep-acceptance.test.ts",
     "test:watch": "vitest",
     "audit:gate": "node scripts/audit-gate.mjs",
     "audit:deepseek": "node scripts/audit-gate.mjs --check-outsourcing"
