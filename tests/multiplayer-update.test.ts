@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BattleEngine } from '@/core';
 import {
+  DEFAULT_PAGES_RELAY_ORIGIN,
   MultiplayerSession,
   buildInviteUrl,
   checkForAppUpdate,
@@ -10,6 +11,7 @@ import {
   evaluateVersionManifest,
   normalizeInviteCode,
   readInviteCodeFromUrl,
+  resolveRelayWebSocketUrl,
 } from '@/network';
 import type { IMultiplayerTransport, LockstepWireMessage, VersionManifest } from '@/types';
 import {
@@ -389,5 +391,139 @@ describe('MultiplayerSession（邀请制 1v1 确定性帧同步）', () => {
     expect(newGuest.getSnapshot().state).toBe('ERROR');
     expect(newGuest.getSnapshot().peerConnected).toBe(false);
     expect(newGuest.getSnapshot().errorMessage).toContain('协议');
+  });
+});
+
+describe('resolveRelayWebSocketUrl（Pages 默认外置中继与同源部署兼容）', () => {
+  it('play.puppygo.dpdns.org 在 relayUrl 为空时默认走 wss://relay.puppygo.dpdns.org', () => {
+    expect(
+      resolveRelayWebSocketUrl('', 'ab23cd', 'HOST', {
+        protocol: 'https:',
+        host: 'play.puppygo.dpdns.org',
+        hostname: 'play.puppygo.dpdns.org',
+      }),
+    ).toBe(`${DEFAULT_PAGES_RELAY_ORIGIN}/api/room/AB23CD?role=HOST`);
+
+    expect(
+      resolveRelayWebSocketUrl('   ', 'ab-23 cd', 'GUEST', {
+        protocol: 'https:',
+        host: 'PLAY.PUPPYGO.DPDNS.ORG',
+        hostname: 'PLAY.PUPPYGO.DPDNS.ORG',
+      }),
+    ).toBe('wss://relay.puppygo.dpdns.org/api/room/AB23CD?role=GUEST');
+
+    // 验证不传 locationOverride 的真实 3 参调用路径
+    vi.stubGlobal('window', {
+      location: {
+        protocol: 'https:',
+        host: 'play.puppygo.dpdns.org',
+        hostname: 'play.puppygo.dpdns.org',
+      },
+    });
+    try {
+      expect(resolveRelayWebSocketUrl('', 'ab23cd', 'HOST')).toBe(
+        'wss://relay.puppygo.dpdns.org/api/room/AB23CD?role=HOST',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('*.pages.dev 子域（含大小写与预览环境）默认走 wss://relay.puppygo.dpdns.org', () => {
+    expect(
+      resolveRelayWebSocketUrl('', 'AB23CD', 'HOST', {
+        protocol: 'https:',
+        host: 'glass-terrarium.pages.dev',
+        hostname: 'glass-terrarium.pages.dev',
+      }),
+    ).toBe('wss://relay.puppygo.dpdns.org/api/room/AB23CD?role=HOST');
+
+    expect(
+      resolveRelayWebSocketUrl('', 'AB23CD', 'GUEST', {
+        protocol: 'https:',
+        host: 'preview-42.glass-terrarium.pages.dev',
+        hostname: 'preview-42.glass-terrarium.pages.dev',
+      }),
+    ).toBe('wss://relay.puppygo.dpdns.org/api/room/AB23CD?role=GUEST');
+
+    expect(
+      resolveRelayWebSocketUrl('', 'AB23CD', 'HOST', {
+        protocol: 'https:',
+        host: 'PREVIEW.GLASS-TERRARIUM.PAGES.DEV',
+        hostname: 'PREVIEW.GLASS-TERRARIUM.PAGES.DEV',
+      }),
+    ).toBe('wss://relay.puppygo.dpdns.org/api/room/AB23CD?role=HOST');
+  });
+
+  it('littledog.cloud 与本地等同源部署保持同源 WebSocket 地址不变', () => {
+    expect(
+      resolveRelayWebSocketUrl('', 'AB23CD', 'HOST', {
+        protocol: 'https:',
+        host: 'littledog.cloud',
+        hostname: 'littledog.cloud',
+      }),
+    ).toBe('wss://littledog.cloud/api/room/AB23CD?role=HOST');
+
+    expect(
+      resolveRelayWebSocketUrl('', 'AB23CD', 'GUEST', {
+        protocol: 'https:',
+        host: 'www.littledog.cloud',
+        hostname: 'www.littledog.cloud',
+      }),
+    ).toBe('wss://www.littledog.cloud/api/room/AB23CD?role=GUEST');
+
+    expect(
+      resolveRelayWebSocketUrl('', 'AB23CD', 'HOST', {
+        protocol: 'http:',
+        host: '127.0.0.1:8787',
+        hostname: '127.0.0.1',
+      }),
+    ).toBe('ws://127.0.0.1:8787/api/room/AB23CD?role=HOST');
+  });
+
+  it('形似但非目标域名的 host 不得误判跳转到 relay.puppygo.dpdns.org', () => {
+    for (const host of [
+      'pages.dev',
+      'notpages.dev',
+      'foo.pages.dev.evil.com',
+      'sub.play.puppygo.dpdns.org',
+    ]) {
+      expect(
+        resolveRelayWebSocketUrl('', 'AB23CD', 'HOST', {
+          protocol: 'https:',
+          host,
+          hostname: host,
+        }),
+      ).toBe(`wss://${host}/api/room/AB23CD?role=HOST`);
+    }
+  });
+
+  it('即使处于 play.puppygo.dpdns.org 或 *.pages.dev，显式 relayUrl 仍优先覆盖', () => {
+    const pagesLoc = {
+      protocol: 'https:',
+      host: 'play.puppygo.dpdns.org',
+      hostname: 'play.puppygo.dpdns.org',
+    };
+    expect(resolveRelayWebSocketUrl('https://custom-relay.example.com/', 'AB23CD', 'HOST', pagesLoc)).toBe(
+      'wss://custom-relay.example.com/api/room/AB23CD?role=HOST',
+    );
+    expect(resolveRelayWebSocketUrl('wss://direct.example.com', 'AB23CD', 'GUEST', pagesLoc)).toBe(
+      'wss://direct.example.com/api/room/AB23CD?role=GUEST',
+    );
+    expect(resolveRelayWebSocketUrl('http://127.0.0.1:9999', 'AB23CD', 'HOST', pagesLoc)).toBe(
+      'ws://127.0.0.1:9999/api/room/AB23CD?role=HOST',
+    );
+    expect(resolveRelayWebSocketUrl('relay.example.com', 'AB23CD', 'HOST', pagesLoc)).toBe(
+      'wss://relay.example.com/api/room/AB23CD?role=HOST',
+    );
+  });
+
+  it('无浏览器 window 环境回退到 ws://127.0.0.1:8787', () => {
+    expect(resolveRelayWebSocketUrl('', 'AB23CD', 'HOST', null)).toBe(
+      'ws://127.0.0.1:8787/api/room/AB23CD?role=HOST',
+    );
+    expect(resolveRelayWebSocketUrl('', 'AB23CD', 'GUEST')).toBe(
+      'ws://127.0.0.1:8787/api/room/AB23CD?role=GUEST',
+    );
   });
 });

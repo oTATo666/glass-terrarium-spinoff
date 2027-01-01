@@ -17,13 +17,32 @@ function parseWireMessage(raw: string): LockstepWireMessage | null {
   }
 }
 
+export const DEFAULT_PAGES_RELAY_ORIGIN = 'wss://relay.puppygo.dpdns.org';
+
+export interface RelayLocationLike {
+  readonly protocol: string;
+  readonly host: string;
+  readonly hostname?: string;
+}
+
+function isDefaultPagesRelayHost(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (normalized.length === 0) return false;
+  return (
+    normalized === 'play.puppygo.dpdns.org' ||
+    (normalized.endsWith('.pages.dev') && normalized.length > '.pages.dev'.length)
+  );
+}
+
 export function resolveRelayWebSocketUrl(
   relayUrl: string,
   inviteCode: string,
   role: InviteRoomRole,
+  locationOverride?: RelayLocationLike | null,
 ): string {
   const safeCode = normalizeInviteCode(inviteCode);
-  const trimmed = relayUrl.trim().replace(/\/+$/, '');
+  const rawTrimmed = relayUrl.trim();
+  const trimmed = rawTrimmed.replace(/\/+$/, '');
   if (trimmed.startsWith('ws://') || trimmed.startsWith('wss://')) {
     return `${trimmed}/api/room/${safeCode}?role=${role}`;
   }
@@ -36,9 +55,26 @@ export function resolveRelayWebSocketUrl(
   if (trimmed.length > 0 && !trimmed.startsWith('/')) {
     return `wss://${trimmed}/api/room/${safeCode}?role=${role}`;
   }
-  if (typeof window !== 'undefined' && window.location) {
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${window.location.host}/api/room/${safeCode}?role=${role}`;
+
+  const loc =
+    locationOverride !== undefined
+      ? locationOverride
+      : typeof window !== 'undefined' && window.location
+        ? window.location
+        : null;
+
+  if (loc) {
+    const rawHostname =
+      loc.hostname && loc.hostname.trim().length > 0
+        ? loc.hostname
+        : loc.host.startsWith('[')
+          ? loc.host
+          : (loc.host.split(':')[0] ?? '');
+    if (rawTrimmed.length === 0 && isDefaultPagesRelayHost(rawHostname)) {
+      return `${DEFAULT_PAGES_RELAY_ORIGIN}/api/room/${safeCode}?role=${role}`;
+    }
+    const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${loc.host}/api/room/${safeCode}?role=${role}`;
   }
   return `ws://127.0.0.1:8787/api/room/${safeCode}?role=${role}`;
 }
